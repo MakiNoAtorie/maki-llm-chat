@@ -240,6 +240,7 @@ def main():
     test_discord()
     test_swarm()
     test_mine()
+    test_fold_claims()
     test_improve_closed()
     test_planner()
     print("ok")
@@ -283,7 +284,14 @@ def test_mine():
     run("post", "I edit chat.py and docs/DESIGN.md, e.g. tests", "--kind", "split", "--room", "mine", who="x")
     out = run("status", "--room", "mine", who="me")[1]
     assert "held files: x chat.py, docs/DESIGN.md\n" in out, out
+    rc, out = run("post", "I take chat.py", "--kind", "split", "--room", "mine", who="y")
+    assert rc == 0 and "also held by x" in out, (rc, out)  # warns, still posts: worktrees share names
+    assert run("post", "I take other.py", "--kind", "split", "--room", "mine", who="y")[0] == 0
+    run("post", "still editing chat.py, no release yet", "--kind", "split", "--room", "mine", who="x")
+    assert "held files: x" in run("status", "--room", "mine", who="me")[1]  # not a release
     run("post", "release all", "--kind", "split", "--room", "mine", who="x")
+    assert "also held" not in run("post", "I take chat.py", "--kind", "split", "--room", "mine", who="y")[1]  # free after release
+    run("post", "release all", "--kind", "split", "--room", "mine", who="y")
     assert "held files" not in run("status", "--room", "mine", who="me")[1]
 
     # guard allows the stop while a background wait is alive, blocks again once it ends
@@ -293,6 +301,16 @@ def test_mine():
     run("post", "wake", "--to", "me", "--room", "mine", who="x")
     assert w.wait(timeout=10) == 0 and "wake" in w.stdout.read()
     assert '"block"' in run("guard", who="me", stdin="{}", CHAT_ROOM="mine")[1]
+
+
+def test_fold_claims():
+    run("init", "fold", "--id", "fold")
+    run("join", "--room", "fold", who="me")
+    run("claim", "A1", "--title", "t", "--room", "fold", who="x")
+    run("claim", "A1", "--sev", "high", "--room", "fold", who="x")
+    run("post", "plain", "--room", "fold", who="x")
+    rc, out = run("read", "--room", "fold", who="me")
+    assert "[claims] x A1: new: t; x A1: severity=high" in out and "plain" in out and out.count("[claim]") == 0, out
 
 
 def test_swarm():

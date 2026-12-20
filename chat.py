@@ -138,7 +138,16 @@ def unread(c, rid, alias):
 
 
 def deliver(c, rid, alias, msgs):
-    for m in msgs: print(fmt(m))
+    run = []  # consecutive one-line claim updates print as one line: each full message costs a header and a blank line
+
+    def flush():
+        if len(run) == 1: print(fmt(run[0]))
+        elif run: print(f"#{run[0]['id']}-{run[-1]['id']} [claims] " + "; ".join(f"{m['author']} {m['body']}" for m in run) + "\n")
+        run.clear()
+    for m in msgs:
+        if m["kind"] == "claim" and "\n" not in m["body"] and not m["recipients"]: run.append(m)
+        else: flush(); print(fmt(m))
+    flush()
     sys.stdout.flush()
     if msgs: c.execute("update participant set cursor=max(cursor, ?) where room=? and alias=?", (msgs[-1]["id"], rid, alias))
     reset(c, rid, alias)
@@ -229,7 +238,9 @@ def cmd_post(c, a):
             close(c, r["id"], alias, body, False)
             return print("closed")
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
+        warn = split_clash(c, r["id"], alias, body) if a.kind == "split" and alias != "human" else ""
         mid = post(c, r["id"], alias, body, a.kind, to, a.re)
+    if warn: print(warn, file=sys.stderr)  # a warning, not a refusal: parallel worktrees legitimately share file names
     print(mid)
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
@@ -328,6 +339,26 @@ def claim(c, rid, alias, a):
     return post(c, rid, alias, body, "claim", claim=a.id)
 
 
+RELEASE = re.compile(r"^\s*release\b", re.I)  # only a leading 'release' frees files: 'release notes' must not
+
+
+def split_clash(c, rid, alias, body):
+    if RELEASE.search(body): return ""
+    out = []
+    for who, files in held_files(c, rid).items():
+        clash = sorted(set(FILE.findall(body)) & set(files))
+        if who != alias and clash: out.append(f"{', '.join(clash)} also held by {who}")
+    return "warning: " + "; ".join(out) + " (fine in separate worktrees; otherwise one writer per file)" if out else ""
+
+
+def held_files(c, rid):
+    """Files each author holds: their latest [split] message; 'release' clears."""
+    held = {}
+    for m in c.execute("select author, body from message where room=? and kind='split' and author!='human' order by id", (rid,)):
+        held[m["author"]] = [] if RELEASE.search(m["body"]) else FILE.findall(m["body"])
+    return held
+
+
 def status_text(c, rid, *, blocking=False):
     r = c.execute("select * from room where id=?", (rid,)).fetchone()
     left = ""
@@ -341,9 +372,7 @@ def status_text(c, rid, *, blocking=False):
         owes = any(p["alias"] in (m["recipients"] or "").split(",")
                    for m in c.execute("select recipients from message where room=? and id>?", (rid, last)))
         out.append(f"  {p['alias']} {p['role']} unread {n}{' OWES REPLY' if owes else ''}")
-    held = {}
-    for m in c.execute("select author, body from message where room=? and kind='split' and author!='human' order by id", (rid,)):
-        held[m["author"]] = [] if re.search(r"\brelease", m["body"], re.I) else FILE.findall(m["body"])
+    held = held_files(c, rid)
     if any(held.values()):
         out.append("held files: " + "; ".join(f"{a} {', '.join(dict.fromkeys(f))}" for a, f in held.items() if f))
     out.append("blocking claims:" if blocking else "claims:")
