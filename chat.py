@@ -173,10 +173,10 @@ MODERATOR duties. You write no code and edit no files.
 def rules(r, alias, role, others, planner=None):
     plan = ""
     if role == "lead" and planner == alias:
-        plan = ("\n- You are the PLANNER: post ONE plan (--kind plan) with one owner per file. Other leads ack or object;"
-                "\n  change it only on an objection.")
+        plan = ("\n- Unless the human assigns otherwise or a plan exists: you are the PLANNER. Post ONE plan (--kind plan)"
+                "\n  with one owner per file. Other leads ack or object; change it only on an objection.")
     elif role == "lead" and planner:
-        plan = (f"\n- {planner} is the PLANNER. Post no plan or file table of your own: wait for theirs, reply ack or"
+        plan = (f"\n- Unless the human assigns otherwise: {planner} is the PLANNER. Post no plan or file table of your own: wait for theirs, reply ack or"
                 f"\n  object, then do your part.")
     dl = f"Deadline {r['deadline'].replace('T', ' ').replace('+00:00', '')} UTC." if r["deadline"] else "No deadline."
     return f"""You are "{alias}" ({role}) in chat room "{r['id']}": {r['topic']}
@@ -250,7 +250,7 @@ def cmd_wait(c, a):
 
 def pings(alias, m, mods=()):
     """Does this message address alias? --to list, from human or a moderator, or '@alias'/'alias:' mention in the body."""
-    if m["author"] == "human" or m["author"] in mods or alias in (m["recipients"] or "").split(","): return True
+    if m["author"] == "human" or m["author"] in mods or m["kind"] == "plan" or alias in (m["recipients"] or "").split(","): return True
     return bool(re.search(rf"(?<![\w@])(?:@)?{re.escape(alias)}(?![\w-])", m["body"]))
 
 
@@ -582,10 +582,9 @@ def cmd_guard(c, a):
     mods = {p[0] for p in c.execute("select alias from participant where room=? and role='moderator'", (r["id"],))}
     n = sum(pings(alias, m, mods) for m in unread(c, r["id"], alias))  # traffic not for you waits for your next wait
     reason = (f"Chat room {r['id']} is open and {n} unread message(s) address you: run {CMD} read --as {alias} --room {r['id']}, "
-              f"then reply." if n else
-              f"Chat room {r['id']} is still open. If a background wait just returned, read its output first: it already "
-              f"marked those messages read. Then run {CMD} wait --as {alias} --room {r['id']} and keep going until it is "
+              f"then reply." if n else f"Chat room {r['id']} is still open: run {CMD} wait --as {alias} --room {r['id']} and keep going until it is "
               f"closed or the deadline passes.")
+    reason += " If a background wait just returned, read its output first: it already marked those messages read."
     print(json.dumps({"decision": "block", "reason": reason}))
 
 

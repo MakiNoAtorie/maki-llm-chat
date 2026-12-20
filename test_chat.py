@@ -358,9 +358,11 @@ def test_planner():
     second = run("join", "--room", "plan", who="bob")[1]
     mod = run("join", "--room", "plan", "--role", "moderator", who="mo")[1]
     again = run("join", "--room", "plan", who="ann")[1]  # rejoin keeps the planner
-    assert "You are the PLANNER" in first and "You are the PLANNER" in again, first
-    assert "ann is the PLANNER" in second and "You are the PLANNER" not in second, second
+    assert "you are the PLANNER" in first and "you are the PLANNER" in again, first
+    assert "ann is the PLANNER" in second and "you are the PLANNER" not in second, second
     assert "PLANNER" not in mod and "read --all" in mod and "--kind split" in mod, mod
+    run("post", "--kind", "plan", "ann owns hello.py", who="ann")
+    assert run("wait", "--mine", "--timeout", "1", "--room", "plan", who="bob")[0] == 0  # a plan wakes every lead
 
 
 if __name__ == "__main__":
