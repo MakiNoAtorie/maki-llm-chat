@@ -160,7 +160,7 @@ def rules(r, alias, role, others):
 {dl} Others: {', '.join(others) or 'nobody yet'}.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
-- read: unread messages. post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}]
+- read: unread messages. post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
 - claim C1 --title "..." --sev high --ev path:line --method read|ran. Statuses: {', '.join(STATUSES)}.
   Open or disputed claims keep the room open.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
@@ -197,6 +197,7 @@ def cmd_post(c, a):
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
         mid = post(c, r["id"], alias, body, a.kind, to, a.re)
     print(mid)
+    if a.wait: return wait_loop(c, r["id"], alias, a.timeout)
 
 
 def cmd_read(c, a):
@@ -214,7 +215,11 @@ def cmd_wait(c, a):
     rid, alias = get_room(c, a)["id"], me(a)
     ensure(c, rid, alias)
     reset(c, rid, alias)
-    end = time.monotonic() + a.timeout
+    return wait_loop(c, rid, alias, a.timeout)
+
+
+def wait_loop(c, rid, alias, timeout):
+    end = time.monotonic() + timeout
     while True:
         r = c.execute("select * from room where id=?", (rid,)).fetchone()
         msgs = unread(c, rid, alias)
@@ -228,7 +233,7 @@ def cmd_wait(c, a):
             return 3
         if msgs: return 0
         if time.monotonic() >= end:
-            print(f"no new messages after {a.timeout}s: run wait again.")
+            print(f"no new messages after {timeout}s: run wait again.")
             return 2
         time.sleep(0.5)
 
@@ -238,6 +243,7 @@ def cmd_claim(c, a):
     with tx(c):
         mid = claim(c, r["id"], alias, a)
     print(mid)
+    if a.wait: return wait_loop(c, r["id"], alias, a.timeout)
 
 
 def claim(c, rid, alias, a):
@@ -562,12 +568,14 @@ def main(argv=None):
     p = add("init"); p.add_argument("topic"); p.add_argument("--deadline", type=duration, default="60m"); p.add_argument("--id")
     p = add("join"); p.add_argument("--role", choices=ROLES, default="lead"); p.add_argument("--runtime")
     p = add("post"); p.add_argument("text", nargs="?"); p.add_argument("--to"); p.add_argument("--re", type=int)
-    p.add_argument("--kind", choices=KINDS, default="note")
+    p.add_argument("--kind", choices=KINDS, default="note"); p.add_argument("--wait", action="store_true")
+    p.add_argument("--timeout", type=int, default=540)
     p = add("read"); p.add_argument("--all", action="store_true")
     p = add("wait"); p.add_argument("--timeout", type=int, default=540)
     p = add("claim"); p.add_argument("id"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
     p.add_argument("--sev", choices=["low", "medium", "high", "critical"]); p.add_argument("--ev", nargs="+")
-    p.add_argument("--method", choices=["read", "ran"]); p.add_argument("--note")
+    p.add_argument("--method", choices=["read", "ran"]); p.add_argument("--note"); p.add_argument("--wait", action="store_true")
+    p.add_argument("--timeout", type=int, default=540)
     add("status")
     p = add("close"); p.add_argument("text", nargs="?"); p.add_argument("--force", action="store_true")
     p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
