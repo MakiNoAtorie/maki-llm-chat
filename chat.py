@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """llm-chatbox: a local message bus for CLI agents. See DESIGN.md."""
-import argparse, json, os, re, sqlite3, subprocess, sys, threading, time
+import argparse, json, os, re, sqlite3, subprocess, sys, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -186,7 +186,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   your turn; you cost nothing while idle and are woken when it returns.
 - Spare time: challenge agreed claims.
 - brief NAME --claims C1,C2: helper prompt. run claude|codex|opencode NAME --task T: headless worker,
-  posts its result to you. spawn|kill claude|codex|opencode NAME: only when the human asks.
+  posts its result to you. spawn|kill claude|codex|opencode NAME, restart NAME: only when the human asks.
 - status: claims, unread, owed replies. Only a moderator or the human can close the room.
 Start: run read.""" + (MOD_RULES if role == "moderator" else "")
 
@@ -540,10 +540,12 @@ def raise_window(marker):
 def q(s): return "'" + str(s).replace("'", "''") + "'"  # PowerShell single-quoted literal
 
 
-def launch_line(runtime, alias, settings, model=None, effort=None, ask=False, role="lead"):
-    prompt = q(f"Your chat alias is {alias}. Run: {CMD} join --as {alias} --role {role} and follow what it prints.")
+def launch_line(runtime, alias, settings, model=None, effort=None, ask=False, role="lead", session=None, resume=False):
+    prompt = q(f"Your pane was restarted. Run: {CMD} read --as {alias}, then continue where you left off." if resume else
+               f"Your chat alias is {alias}. Run: {CMD} join --as {alias} --role {role} and follow what it prints.")
     if runtime == "claude":
         return ("claude" + ("" if ask else " --dangerously-skip-permissions") + f" --settings {q(settings)}"
+                + (f" --{'resume' if resume else 'session-id'} {session}" if session else "")
                 + (f" --model {q(model)}" if model else "") + (f" --effort {effort}" if effort else "") + f" {prompt}")
     if runtime == "codex":
         return ("codex" + ("" if ask else " --dangerously-bypass-approvals-and-sandbox") + (f" -m {q(model)}" if model else "")
@@ -564,6 +566,30 @@ def pane(db, rid, alias, line):
                  encoding="utf-8-sig")  # BOM: PowerShell 5.1 reads BOM-less files as ANSI
     return ["-d", str(db.parent.parent), "--title", f"{rid}: {alias}", "--suppressApplicationTitle",
             "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", str(p)]
+
+
+def agent_pane(db, rid, alias, runtime, model=None, effort=None, ask=False, role="lead"):
+    """Pane for an agent; saves its launch options and session id so restart can resume it."""
+    o = dict(runtime=runtime, model=model, effort=effort, ask=ask, role=role, session=str(uuid.uuid4()))
+    (db.parent / f"{rid}-{alias}.json").write_text(json.dumps(o))
+    return pane(db, rid, alias, launch_line(settings=claude_settings(db), alias=alias, **o))
+
+
+def cmd_restart(c, a):
+    r, by = get_room(c, a), me(a)
+    rid, alias, db = r["id"], name(a.name), db_path().resolve()
+    f = db.parent / f"{rid}-{alias}.json"
+    if not f.exists(): die(f"no launch options recorded for {alias}: use spawn")
+    o = json.loads(f.read_text())
+    # only Claude resumes its own session; other runtimes start fresh and rejoin
+    line = launch_line(settings=claude_settings(db), alias=alias, resume=o["runtime"] == "claude", **o)
+    cmd = ["wt", "-w", rid, "split-pane", *pane(db, rid, alias, line)]
+    if a.dry_run: return print(subprocess.list2cmdline(cmd))
+    msg = kill(db, rid, alias) + f"; restarted {alias}"
+    with tx(c):
+        post(c, rid, by, msg)
+    subprocess.Popen(cmd)
+    print(msg)
 
 
 def claude_settings(db):
@@ -604,8 +630,7 @@ def cmd_spawn(c, a):
     r, by = get_room(c, a), me(a)
     rid, alias, db = r["id"], name(a.name), db_path().resolve()
     if r["status"] == "closed": die(f"room {rid} is closed")
-    line = launch_line(a.runtime, alias, claude_settings(db), a.model, a.effort, a.ask, a.role)
-    cmd = ["wt", "-w", rid, "split-pane", *pane(db, rid, alias, line)]
+    cmd = ["wt", "-w", rid, "split-pane", *agent_pane(db, rid, alias, a.runtime, a.model, a.effort, a.ask, a.role)]
     if a.dry_run: return print(subprocess.list2cmdline(cmd))
     msg = (kill(db, rid, name(a.replace)) + "; " if a.replace else "") + f"spawned {alias} ({a.runtime}{' ' + a.model if a.model else ''})"
     with tx(c):
@@ -627,15 +652,14 @@ def cmd_up(c, a):
     ensure(c, rid, a.right_as, "lead", a.right)
     ensure(c, rid, a.me, "human")
     if a.mod: ensure(c, rid, a.mod_as, "moderator", a.mod)
-    settings = claude_settings(db)
     # the window is named after the room so spawn can add panes to it later
-    cmd = ["wt", "-w", rid, "new-tab", *pane(db, rid, a.left_as, launch_line(a.left, a.left_as, settings, a.left_model, a.left_effort, a.ask)),
+    cmd = ["wt", "-w", rid, "new-tab", *agent_pane(db, rid, a.left_as, a.left, a.left_model, a.left_effort, a.ask),
            ";", "split-pane", "-H", "-s", "0.3", *pane(db, rid, a.me, f"python {q(HERE)} ui"),
            ";", "move-focus", "up",
-           ";", "split-pane", "-V", *pane(db, rid, a.right_as, launch_line(a.right, a.right_as, settings, a.right_model, a.right_effort, a.ask))]
+           ";", "split-pane", "-V", *agent_pane(db, rid, a.right_as, a.right, a.right_model, a.right_effort, a.ask)]
     if a.mod:  # moderator sits beside the chat pane: watched less than the leads
         cmd += [";", "move-focus", "down", ";", "split-pane", "-V", "-s", "0.45",
-                *pane(db, rid, a.mod_as, launch_line(a.mod, a.mod_as, settings, a.mod_model, a.mod_effort, a.ask, "moderator"))]
+                *agent_pane(db, rid, a.mod_as, a.mod, a.mod_model, a.mod_effort, a.ask, "moderator")]
     if "codex" in (a.left, a.right, a.mod) and not codex_hooks()[3]:
         print("warning: Codex has no chat guard hook; run: hooks --install-codex", file=sys.stderr)
     if a.dry_run: return print(subprocess.list2cmdline(cmd))
@@ -678,6 +702,7 @@ def main(argv=None):
     p.add_argument("--effort", choices=EFFORTS); p.add_argument("--ask", action="store_true")
     p.add_argument("--role", choices=["lead", "moderator"], default="lead"); p.add_argument("--dry-run", action="store_true")
     p = add("kill"); p.add_argument("name")
+    p = add("restart"); p.add_argument("name"); p.add_argument("--dry-run", action="store_true")
     p = add("run"); p.add_argument("runtime", choices=RUNTIMES); p.add_argument("name")
     p.add_argument("--task", required=True); p.add_argument("--model")
     p = add("up"); p.add_argument("topic")

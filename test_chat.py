@@ -190,6 +190,15 @@ def main():
     assert "MODERATOR duties" not in run("join", who="odin", **mdb)[1]
     rc, out = run("spawn", "claude", "mod2", "--role", "moderator", "--dry-run", who="odin", **mdb)
     assert "--role moderator" in (home / ".llmchat" / "modded-mod2.ps1").read_text(encoding="utf-8-sig")
+    # restart: Claude starts with a known session id and resumes exactly it; others relaunch fresh
+    sid = json.loads((home / ".llmchat" / "modded-mod2.json").read_text())["session"]
+    assert f"--session-id {sid}" in (home / ".llmchat" / "modded-mod2.ps1").read_text(encoding="utf-8-sig")
+    assert run("restart", "mod2", "--dry-run", who="odin", **mdb)[0] == 0
+    ps1 = (home / ".llmchat" / "modded-mod2.ps1").read_text(encoding="utf-8-sig")
+    assert f"--resume {sid}" in ps1 and "--model" not in ps1 and "restarted" in ps1, ps1
+    run("restart", "hera2", "--dry-run", who="odin", **sdb)
+    assert "--prompt" in (home / ".llmchat" / "smoke-hera2.ps1").read_text(encoding="utf-8-sig")
+    assert "use spawn" in run("restart", "nobody", "--dry-run", who="odin", **sdb)[1]
     test_concurrent()
     test_cursors()
     test_resolution()

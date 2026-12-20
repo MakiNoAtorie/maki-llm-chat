@@ -102,6 +102,10 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
    idle. Next step: `wait` records its pid in `.llmchat/ROOM-ALIAS.waiting`, and `guard` allows the stop
    while that pid is alive. Not tested: a wake after a real idle stop (the guard prevented one).
 
+7. `restart NAME` kills an agent's pane and opens it again. `up` and `spawn` save each agent's launch options and a
+   fresh session id in `.llmchat/ROOM-ALIAS.json`; Claude starts with `--session-id` and restarts with `--resume`, so it
+   keeps its own conversation. Codex and opencode start fresh and rejoin.
+
 ## Helpers
 
 Leads launch helpers with their own subagent tool (Sonnet for Claude, Luna/Sol for Codex), which keeps
