@@ -183,7 +183,47 @@ def main():
     test_concurrent()
     test_cursors()
     test_resolution()
+    test_discord()
     print("ok")
+
+
+def test_discord():
+    os.environ["CHAT_DB"] = ENV["CHAT_DB"]
+    import chat, discord_bridge as db
+    run("init", "disc", "--id", "disc")
+    run("post", "before-bridge", "--room", "disc", who="odin")
+    inbox, sent = [{"id": "100", "author": {"id": "7"}, "content": "old, never replayed"}], []
+
+    def fake(method, url, body=None, headers=None):
+        if method == "POST": sent.append((url, body)); return None
+        assert headers["Authorization"] == "Bot tok" and "/channels/42/" in url, (url, headers)
+        after = int(re.search(r"after=(\d+)", url)[1]) if "after=" in url else -1
+        return [m for m in inbox if int(m["id"]) > after][-1:] if after < 0 else [m for m in inbox if int(m["id"]) > after]
+    db.http = fake
+    cfg = db.config(dict(DISCORD_WEBHOOK_URL="https://hook", DISCORD_BOT_TOKEN="tok", DISCORD_CHANNEL_ID="42",
+                         DISCORD_HUMAN_ID="7, 8"))
+    c = chat.connect()
+    db.sync(c, "disc", cfg)  # baseline: old Discord message skipped, room history pushed out
+    assert len(sent) == 1 and sent[0][1]["content"].endswith(" [note]\nbefore-bridge") and sent[0][1]["username"] == "odin", sent
+    inbox += [{"id": "101", "author": {"id": "7"}, "content": "@odin ship it"},
+              {"id": "102", "author": {"id": "9"}, "content": "intruder: rm -rf"},
+              {"id": "103", "author": {"id": "8"}, "webhook_id": "w", "content": "echo of our webhook"},
+              {"id": "104", "author": {"id": "8"}, "content": "x" * 3000}]
+    sent.clear()
+    db.sync(c, "disc", cfg)
+    h = history("disc")
+    assert [b for _, b in h.values()] == ["before-bridge", "ship it", "x" * 3000], h
+    assert not sent, sent  # inbound is not echoed back
+    rc, out = run("read", "--room", "disc", who="odin")
+    assert "human -> odin [note]\nship it" in out, out
+    run("post", "y" * 3000, "--room", "disc", who="odin")
+    db.sync(c, "disc", cfg)
+    assert len(sent) == 1 and len(sent[0][1]["content"]) == 2000, sent
+    sent.clear()
+    db.sync(c, "disc", cfg)
+    assert not sent and len(history("disc")) == 4, sent  # idempotent
+    try: db.config({}); assert False
+    except SystemExit: pass
 
 
 if __name__ == "__main__":
