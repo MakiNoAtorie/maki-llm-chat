@@ -126,7 +126,7 @@ def fmt(m):
     t = datetime.fromisoformat(m["ts"]).astimezone().strftime("%H:%M:%S")
     head = f"#{m['id']} {t} {m['author']}"
     if m["recipients"]: head += f" -> {m['recipients']}"
-    head += f" [{m['kind']}]"
+    if m["kind"] != "note": head += f" [{m['kind']}]"
     if m["re"]: head += f" re #{m['re']}"
     return f"{head}\n{m['body']}\n"
 
