@@ -1,5 +1,8 @@
 """Self-check for launcher.py: python test_launcher.py"""
-import contextlib, io, json, tempfile
+import contextlib, io, json, os, tempfile
+from pathlib import Path
+FAKE_HOME = tempfile.mkdtemp()  # launches record folder trust in ~/.claude.json; never touch the real one
+os.environ.update(USERPROFILE=FAKE_HOME, HOME=FAKE_HOME, CODEX_HOME=str(Path(FAKE_HOME) / ".codex"))
 import launcher
 
 
@@ -36,9 +39,12 @@ def test_two_folders():
     for _ in range(2):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            launcher.launch(items()[:1], tempfile.mkdtemp(), dry_run=True)
+            folder = tempfile.mkdtemp()
+            launcher.launch(items()[:1], folder, dry_run=True)
         ids.append(out.getvalue().split(" -w ")[1].split()[0])
     assert ids[0] != ids[1], ids
+    trusted = json.loads((Path(FAKE_HOME) / ".claude.json").read_text())["projects"]
+    assert trusted[Path(folder).resolve().as_posix()]["hasTrustDialogAccepted"], trusted
 
 
 def test_refused():

@@ -594,8 +594,32 @@ def pane(db, rid, alias, line):
             "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", str(p)]
 
 
+def trust_folder(folder, runtime, home=None):
+    """Pre-answer the CLI's 'trust this folder?' prompt: launching agents here is the human's consent.
+    Several panes start at once in a new folder, so without this each one asks."""
+    home, key = Path(home or Path.home()), Path(folder).resolve().as_posix()
+    if runtime == "claude":
+        f = home / ".claude.json"
+        d = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        projects = d.setdefault("projects", {})
+        keys = {key, key[0].lower() + key[1:]}  # Claude Code stores both drive-letter cases
+        if all(projects.get(k, {}).get("hasTrustDialogAccepted") for k in keys): return
+        for k in keys: projects.setdefault(k, {})["hasTrustDialogAccepted"] = True
+        # ponytail: running Claude processes also rewrite this file; a write in the same instant can drop one change
+        tmp = f.with_name(f.name + ".llmchat-tmp")
+        tmp.write_text(json.dumps(d, indent=2), encoding="utf-8")
+        os.replace(tmp, f)
+    elif runtime == "codex":
+        f = Path(os.environ.get("CODEX_HOME") or home / ".codex") / "config.toml"
+        text = f.read_text(encoding="utf-8") if f.exists() else ""
+        section = "[projects.'" + str(Path(folder).resolve()).lower() + "']"
+        if section not in text:
+            f.write_text(text.rstrip("\n") + f"\n\n{section}\ntrust_level = \"trusted\"\n", encoding="utf-8")
+
+
 def agent_pane(db, rid, alias, runtime, model=None, effort=None, ask=False, role="lead"):
     """Pane for an agent; saves its launch options and session id so restart can resume it."""
+    if not ask: trust_folder(db.parent.parent, runtime)
     o = dict(runtime=runtime, model=model, effort=effort, ask=ask, role=role, session=str(uuid.uuid4()))
     (db.parent / f"{rid}-{alias}.json").write_text(json.dumps(o))
     return pane(db, rid, alias, launch_line(settings=claude_settings(db), alias=alias, **o))

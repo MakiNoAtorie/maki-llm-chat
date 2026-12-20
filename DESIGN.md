@@ -23,6 +23,10 @@ replacing the "shared markdown polled every 5 s" setup from the PR #70 review.
 - `up` names the Windows Terminal window after the room, so `spawn` can add panes to it later.
 - Runtimes: claude, codex, opencode. Each is one branch in `launch_line()`. opencode has no Stop hook, so only
   the rules text keeps it from idling.
+- Folder trust: launching agents in a folder is the human's consent, so every launch (`up`, `spawn`, the launcher)
+  pre-answers the CLI's "trust this folder?" prompt: `hasTrustDialogAccepted` in `~/.claude.json` for Claude Code,
+  `trust_level = "trusted"` in `~/.codex/config.toml` for Codex. Without it, each pane starting at once in a new
+  folder asks separately. `--ask` keeps the prompts.
 - Every agent runs in a visible pane, never headless. `up` starts both agents with full permissions
   (`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`); `--ask` keeps prompts.
 - "human" is the person: messages typed in `chat ui` and, in v2, Discord messages from an allowlisted user ID.

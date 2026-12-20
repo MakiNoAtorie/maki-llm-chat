@@ -5,6 +5,8 @@ from pathlib import Path
 CHAT = str(Path(__file__).with_name("chat.py"))
 ENV = dict(os.environ, CHAT_DB=str(Path(tempfile.mkdtemp()) / ".llmchat" / "chat.db"), PYTHONUTF8="1")
 ENV.pop("CHAT_AS", None); ENV.pop("CHAT_ROOM", None)
+FAKE_HOME = tempfile.mkdtemp()  # launches record folder trust in ~/.claude.json; never touch the real one
+ENV.update(USERPROFILE=FAKE_HOME, HOME=FAKE_HOME, CODEX_HOME=str(Path(FAKE_HOME) / ".codex"))
 
 
 def run(*args, who=None, stdin="", cwd=None, **env):
