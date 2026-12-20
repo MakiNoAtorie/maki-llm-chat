@@ -131,7 +131,9 @@ def main():
     rc, out = run("guard", who="hera", stdin="{}")
     assert rc == 0 and json.loads(out)["decision"] == "block" and "unread" in out, out
     run("read", who="hera")
+    run("post", "status update for nobody", who="odin")  # not a ping: guard says wait, not read
     blocks = [run("guard", who="hera", stdin="{}")[1] for _ in range(4)]
+    assert "read its output first" in blocks[0], blocks[0]
     assert all('"block"' in b and " wait " in b for b in blocks[:3]) and blocks[3] == "", blocks
     assert '"block"' in run("guard", who="hera", stdin="{}")[1]  # strikes reset after allowing
 
@@ -239,6 +241,7 @@ def main():
     test_swarm()
     test_mine()
     test_improve_closed()
+    test_planner()
     print("ok")
 
 
@@ -357,6 +360,19 @@ def test_discord():
     assert not sent and len(history("disc")) == 4, sent  # idempotent
     try: db.config({}); assert False
     except SystemExit: pass
+
+
+def test_planner():
+    run("init", "plan", "--id", "plan")
+    first = run("join", "--room", "plan", who="ann")[1]
+    second = run("join", "--room", "plan", who="bob")[1]
+    mod = run("join", "--room", "plan", "--role", "moderator", who="mo")[1]
+    again = run("join", "--room", "plan", who="ann")[1]  # rejoin keeps the planner
+    assert "you are the PLANNER" in first and "you are the PLANNER" in again, first
+    assert "ann is the PLANNER" in second and "you are the PLANNER" not in second, second
+    assert "PLANNER" not in mod and "read --all" in mod and "--kind split" in mod, mod
+    run("post", "--kind", "plan", "ann owns hello.py", who="ann")
+    assert run("wait", "--mine", "--timeout", "1", "--room", "plan", who="bob")[0] == 0  # a plan wakes every lead
 
 
 if __name__ == "__main__":

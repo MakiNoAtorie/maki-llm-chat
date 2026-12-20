@@ -170,24 +170,33 @@ MODERATOR duties. You write no code and edit no files.
 - Keep posts under 80 words."""
 
 
-def rules(r, alias, role, others):
+def rules(r, alias, role, others, planner=None):
+    plan = ""
+    if role == "lead" and planner == alias:
+        plan = ("\n- Unless the human assigns otherwise or a plan exists: you are the PLANNER. Post ONE plan (--kind plan)"
+                "\n  with one owner per file, then start your part: do not wait for acks. Change it only on an objection.")
+    elif role == "lead" and planner:
+        plan = (f"\n- Unless the human assigns otherwise: {planner} is the PLANNER. Post no plan or file table of your own: wait for theirs, reply ack or"
+                f"\n  object, then do your part.")
     dl = f"Deadline {r['deadline'].replace('T', ' ').replace('+00:00', '')} UTC." if r["deadline"] else "No deadline."
     return f"""You are "{alias}" ({role}) in chat room "{r['id']}": {r['topic']}
 {dl} Others: {', '.join(others) or 'nobody yet'}.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
-- read: unread messages. post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
+- read: unread messages (read --all: whole history). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
 - claim C1 --title "..." --sev high --ev path:line --method read|ran. Statuses: {', '.join(STATUSES)}.
-  Open or disputed claims keep the room open.
+  Open or disputed claims keep the room open.{plan}
+- Before editing a file, announce it: post --kind split "I own path/a.py"; post "release" in a split when
+  done. status lists held files: never edit a file someone else holds.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
-  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, or human
-  or a moderator. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
+  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, a [plan],
+  human or a moderator. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
 - Spare time: challenge agreed claims.
 - brief NAME --claims C1,C2: helper prompt. run claude|codex|opencode NAME --task T: headless worker,
   posts its result to you. spawn|kill claude|codex|opencode NAME, restart NAME: only when the human asks.
-- status: claims, unread, owed replies. Only a moderator or the human can close the room.
+- status: claims, unread, owed replies (status --blocking: only claims that keep the room open). Only a moderator or the human can close the room.
 - [image: PATH] in a message is a picture from the human: open PATH to see it.
 Start: run read.""" + (MOD_RULES if role == "moderator" else "")
 
@@ -206,7 +215,8 @@ def cmd_join(c, a):
               "on conflict(room, alias) do update set role=excluded.role, runtime=coalesce(excluded.runtime, runtime)",
               (r["id"], alias, a.role, a.runtime))
     others = [p["alias"] for p in c.execute("select alias from participant where room=? and alias!=?", (r["id"], alias))]
-    print(rules(r, alias, a.role, others))
+    planner = c.execute("select alias from participant where room=? and role='lead' order by rowid limit 1", (r["id"],)).fetchone()
+    print(rules(r, alias, a.role, others, planner and planner[0]))
 
 
 def cmd_post(c, a):
@@ -244,7 +254,7 @@ def cmd_wait(c, a):
 
 def pings(alias, m, mods=()):
     """Does this message address alias? --to list, from human or a moderator, or '@alias'/'alias:' mention in the body."""
-    if m["author"] == "human" or m["author"] in mods or alias in (m["recipients"] or "").split(","): return True
+    if m["author"] == "human" or m["author"] in mods or m["kind"] == "plan" or alias in (m["recipients"] or "").split(","): return True
     return bool(re.search(rf"(?<![\w@])(?:@)?{re.escape(alias)}(?![\w-])", m["body"]))
 
 
@@ -575,10 +585,12 @@ def cmd_guard(c, a):
     if strikes >= MAX_STRIKES:
         return reset(c, r["id"], alias)
     c.execute("update participant set strikes=strikes+1 where room=? and alias=?", (r["id"], alias))
-    n = len(unread(c, r["id"], alias))
-    reason = (f"Chat room {r['id']} is open and you have {n} unread message(s): run {CMD} read --as {alias} --room {r['id']}, then reply."
-              if n else f"Chat room {r['id']} is still open: run {CMD} wait --as {alias} --room {r['id']} and keep going until it is "
-                        f"closed or the deadline passes.")
+    mods = {p[0] for p in c.execute("select alias from participant where room=? and role='moderator'", (r["id"],))}
+    n = sum(pings(alias, m, mods) for m in unread(c, r["id"], alias))  # traffic not for you waits for your next wait
+    reason = (f"Chat room {r['id']} is open and {n} unread message(s) address you: run {CMD} read --as {alias} --room {r['id']}, "
+              f"then reply." if n else f"Chat room {r['id']} is still open: run {CMD} wait --as {alias} --room {r['id']} and keep going until it is "
+              f"closed or the deadline passes.")
+    reason += " If a background wait just returned, read its output first: it already marked those messages read."
     print(json.dumps({"decision": "block", "reason": reason}))
 
 
