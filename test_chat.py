@@ -248,11 +248,19 @@ def test_improve_closed():
 def test_read_max():
     run("init", "rmax", "--id", "rmax")
     run("join", "--room", "rmax", who="me")
-    for i in range(3): run("post", f"m{i}", "--room", "rmax", who="x")
+    ids = [run("post", f"m{i}", "--room", "rmax", who="x")[1].strip() for i in range(3)]
     rc, out = run("read", "--max", "2", "--room", "rmax", who="me")
     assert "m0" in out and "m1" in out and "m2" not in out and "+1 more" in out, out
     rc, out = run("read", "--room", "rmax", who="me")
     assert "m2" in out and "m0" not in out, out
+    rc, out = run("read", "--id", ids[0], "--room", "rmax", who="me")
+    assert "m0" in out and "m1" not in out, out
+    big = run("post", "y" * 300, "--room", "rmax", who="x")[1].strip()
+    run("post", "ping", "--to", "me", "--room", "rmax", who="x")
+    rc, out = run("wait", "--mine", "--timeout", "1", "--room", "rmax", who="me")
+    assert f"read --id {big}" in out and "y" * 300 not in out, out  # trimmed headline names the id to re-read
+    rc, out = run("read", "--id", big, "--room", "rmax", who="me")
+    assert "y" * 300 in out, out
 
 
 def test_mine():

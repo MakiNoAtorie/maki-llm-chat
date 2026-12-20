@@ -134,7 +134,7 @@ def fmt(m, brief=False):
     if m["re"]: head += f" re #{m['re']}"
     body = m["body"]
     if brief and len(body) > BRIEF:  # --mine: messages not addressed to you are headlines only
-        body = f"{body[:BRIEF]}... [+{len(body) - BRIEF} chars: read --all]"
+        body = f"{body[:BRIEF]}... [+{len(body) - BRIEF} chars: read --id {m['id']}]"
     return f"{head}\n{body}\n"
 
 
@@ -182,7 +182,7 @@ def rules(r, alias, role, others):
 {dl} Others: {', '.join(others) or 'nobody yet'}.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
-- read [--max N | --all]: unread messages (--max leaves the rest unread; --all replays the room). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
+- read [--max N | --all | --id N]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads one). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
 - claim C1 --title "..." --sev high --ev path:line --method read|ran. Statuses: {', '.join(STATUSES)}.
   Open or disputed claims keep the room open.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
@@ -229,6 +229,9 @@ def cmd_post(c, a):
 def cmd_read(c, a):
     r, alias = get_room(c, a), me(a)
     ensure(c, r["id"], alias)
+    if a.id:  # re-read one message; the cursor stays where it is
+        m = c.execute("select * from message where room=? and id=?", (r["id"], a.id)).fetchone()
+        return print(fmt(m)) if m else die(f"no message #{a.id}")
     if a.all:
         msgs = c.execute("select * from message where room=? order by id", (r["id"],)).fetchall()
         return deliver(c, r["id"], alias, msgs)
@@ -885,7 +888,7 @@ def main(argv=None):
     p = add("post"); p.add_argument("text", nargs="?"); p.add_argument("--to"); p.add_argument("--re", type=int)
     p.add_argument("--kind", choices=KINDS, default="note"); p.add_argument("--wait", action="store_true")
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
-    p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0)
+    p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0); p.add_argument("--id", type=int)
     p = add("wait"); p.add_argument("--timeout", type=int, default=540); p.add_argument("--mine", action="store_true")
     p = add("claim"); p.add_argument("id"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
     p.add_argument("--sev", choices=["low", "medium", "high", "critical"]); p.add_argument("--ev", nargs="+")
