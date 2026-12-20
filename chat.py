@@ -247,23 +247,23 @@ def claim(c, rid, alias, a):
         if not a.title: die("a new claim needs --title")
         c.execute("insert into claim(room, id, title, owner, status) values(?,?,?,?, 'open')", (rid, a.id, a.title, alias))
         row = c.execute("select * from claim where room=? and id=?", (rid, a.id)).fetchone()
-        changes.append(f"new claim: {a.title}")
+        changes.append(f"new: {a.title}")
     elif a.title and row["owner"] != alias:
         die(f"{a.id} already exists, owned by {row['owner']}: pick another id, or update it without --title")
     elif a.title and a.title != row["title"]:
         upd["title"] = a.title
-        changes.append(f"title -> {a.title}")
+        changes.append(f"title={a.title}")
     for field, val in (("status", a.status), ("severity", a.sev), ("method", a.method)):
         if val and val != row[field]:
             upd[field] = val
-            changes.append(f"{field} {row[field] or '-'} -> {val}")
+            changes.append(f"{field}={val}")
     if a.ev:
         upd["evidence"] = json.dumps(json.loads(row["evidence"]) + a.ev)
-        changes.append("evidence + " + ", ".join(a.ev))
+        changes.append("ev+" + ", ".join(a.ev))
     if upd:
         c.execute(f"update claim set {', '.join(k + '=?' for k in upd)} where room=? and id=?", (*upd.values(), rid, a.id))
     if not changes: die("nothing changed")
-    body = f"{a.id}: " + "; ".join(changes) + (f"\n{a.note}" if a.note else "")
+    body = a.id + ": " + ", ".join(changes) + (f"\n{a.note}" if a.note else "")
     return post(c, rid, alias, body, "claim", claim=a.id)
 
 
