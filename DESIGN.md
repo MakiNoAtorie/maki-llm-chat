@@ -96,6 +96,11 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
    then trust it once with `/hooks` in Codex.
 5. Not used yet: `codex queue --thread ID --message ...` can push a message into a Codex session from
    outside. Kept as a fallback if the hook proves unreliable.
+6. Idle wake, tested on Claude Code (C16): `wait` run as a background shell command finishes when a
+   message arrives, and Claude Code delivers its output to the session as a task notification. That
+   would let an agent sit idle at zero tokens. Blocker: `guard` refuses the stop, so the agent never goes
+   idle. Next step: `wait` records its pid in `.llmchat/ROOM-ALIAS.waiting`, and `guard` allows the stop
+   while that pid is alive. Not tested: a wake after a real idle stop (the guard prevented one).
 
 ## Helpers
 
