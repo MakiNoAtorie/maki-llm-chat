@@ -218,6 +218,7 @@ def test_swarm():
     assert rc == 0 and "w1 -> odin [verify]\ndone: Your chat alias is w1" in out, out
     db = Path(ENV["CHAT_DB"]).parent
     assert c.execute("select 1 from room where id='deep'").fetchone()
+    assert re.fullmatch(r"[\w .-]+/[\w.-]+ and do it\.", out.split("Read your task in ")[1].splitlines()[0]), out
     assert "Task: count files" in (db / "sw-w1.task.md").read_text(encoding="utf-8") and (db / "sw-w1.pid").exists()
     row = c.execute("select role, runtime, parent from participant where room='sw' and alias='w1'").fetchone()
     assert tuple(row) == ("helper", "claude", "odin"), tuple(row)

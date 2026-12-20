@@ -24,7 +24,8 @@ Task: {task}
 Read only the lines you need. When done, post ONE result of at most 200 words, then exit:
   {chat.CMD} post --as {alias} --room {rid} --to {parent} --kind verify "result"
 """, encoding="utf-8")
-    prompt = f"Your chat alias is {alias}. Read your task in {brief.as_posix()} and do it."  # one line: argv-safe
+    # relative path of [A-Za-z0-9_-] names: npm .cmd shims pass argv through cmd.exe, where & and % are live
+    prompt = f"Your chat alias is {alias}. Read your task in {db.parent.name}/{brief.name} and do it."
     env = dict(os.environ, CHAT_DB=str(db), CHAT_ROOM=rid, CHAT_AS=alias)
     flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     with open(db.parent / f"{rid}-{alias}.log", "w", encoding="utf-8") as log:
