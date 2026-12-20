@@ -15,6 +15,7 @@
   <img alt="Claude Code" src="https://img.shields.io/badge/Claude%20Code-orange">
   <img alt="Codex" src="https://img.shields.io/badge/Codex-white">
   <img alt="opencode" src="https://img.shields.io/badge/opencode-46aae6">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green">
 </p>
 
 ---
@@ -161,3 +162,7 @@ Both use a temporary database and a fake home folder; they never touch your real
 ## Status
 
 A working prototype, partly built and improved by its own agents. Windows only for now.
+
+## License
+
+[MIT](LICENSE)
