@@ -178,7 +178,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
 - read: unread messages. post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
 - claim C1 --title "..." --sev high --ev path:line --method read|ran. Statuses: {', '.join(STATUSES)}.
-  Open or disputed claims keep the room open.
+  Open or disputed claims keep the room open. Claim before you edit. Only the other agent sets status agreed, with --method ran.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
   position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, or human
