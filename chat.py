@@ -691,6 +691,21 @@ def cmd_spawn(c, a):
     print(msg)
 
 
+def window_cmd(db, rid, agents, mod=None, ask=False, me="human"):
+    """wt command for a room: agents side by side on top, chat pane below, moderator beside the chat pane.
+    The window is named after the room so spawn can add panes to it later."""
+    ap = lambda x: agent_pane(db, rid, x["alias"], x["runtime"], x.get("model"), x.get("effort"), ask, x.get("role", "lead"))
+    cmd = ["wt", "-w", rid, "new-tab", *ap(agents[0]),
+           ";", "split-pane", "-H", "-s", "0.3", *pane(db, rid, me, f"python {q(HERE)} ui")]
+    if mod: cmd += [";", "split-pane", "-V", "-s", "0.45", *ap(mod)]
+    # focus by pane id: move-focus needs pane positions, which wt has not laid out yet inside one command
+    cmd += [";", "focus-pane", "-t", "0"]
+    n = len(agents)
+    for i, x in enumerate(agents[1:], 1):  # each split keeps 1/(n-i+1) of the focused pane: equal widths
+        cmd += [";", "split-pane", "-V", "-s", f"{(n - i) / (n - i + 1):.3f}", *ap(x)]
+    return cmd
+
+
 def cmd_up(c, a):
     db = Path(a.dir).resolve() / ".llmchat" / "chat.db"
     c = connect(db)
@@ -702,14 +717,10 @@ def cmd_up(c, a):
     ensure(c, rid, a.right_as, "lead", a.right)
     ensure(c, rid, a.me, "human")
     if a.mod: ensure(c, rid, a.mod_as, "moderator", a.mod)
-    # the window is named after the room so spawn can add panes to it later
-    cmd = ["wt", "-w", rid, "new-tab", *agent_pane(db, rid, a.left_as, a.left, a.left_model, a.left_effort, a.ask),
-           ";", "split-pane", "-H", "-s", "0.3", *pane(db, rid, a.me, f"python {q(HERE)} ui"),
-           ";", "move-focus", "up",
-           ";", "split-pane", "-V", *agent_pane(db, rid, a.right_as, a.right, a.right_model, a.right_effort, a.ask)]
-    if a.mod:  # moderator sits beside the chat pane: watched less than the leads
-        cmd += [";", "move-focus", "down", ";", "split-pane", "-V", "-s", "0.45",
-                *agent_pane(db, rid, a.mod_as, a.mod, a.mod_model, a.mod_effort, a.ask, "moderator")]
+    agents = [dict(alias=a.left_as, runtime=a.left, model=a.left_model, effort=a.left_effort),
+              dict(alias=a.right_as, runtime=a.right, model=a.right_model, effort=a.right_effort)]
+    mod = dict(alias=a.mod_as, runtime=a.mod, model=a.mod_model, effort=a.mod_effort, role="moderator") if a.mod else None
+    cmd = window_cmd(db, rid, agents, mod, a.ask, a.me)
     if "codex" in (a.left, a.right, a.mod) and not codex_hooks()[3]:
         print("warning: Codex has no chat guard hook; run: hooks --install-codex", file=sys.stderr)
     if a.dry_run: return print(subprocess.list2cmdline(cmd))

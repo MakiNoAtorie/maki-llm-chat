@@ -185,6 +185,8 @@ def main():
     # moderator: up --mod adds a pane that joins with the moderator role, and join prints the duties
     rc, out = run("up", "modded", "--dir", str(home), "--mod", "claude", "--mod-model", "haiku", "--dry-run", CODEX_HOME=str(home))
     assert rc == 0 and "modded: zeus" in out, out
+    # layout: only focus-pane by id; move-focus ran before wt laid out panes and stacked agents in the bottom row
+    assert "move-focus" not in out and out.index("focus-pane -t 0") < out.index("modded: hera"), out
     ps1 = (home / ".llmchat" / "modded-zeus.ps1").read_text(encoding="utf-8-sig")
     assert "--model 'haiku'" in ps1 and "join --as zeus --role moderator" in ps1, ps1
     mdb = dict(CHAT_DB=sdb["CHAT_DB"], CHAT_ROOM="modded")
