@@ -190,8 +190,8 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   done. status lists held files: never edit a file someone else holds.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
-  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, or human
-  or a moderator. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
+  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, a [plan],
+  human or a moderator. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
 - Spare time: challenge agreed claims.
 - brief NAME --claims C1,C2: helper prompt. run claude|codex|opencode NAME --task T: headless worker,
