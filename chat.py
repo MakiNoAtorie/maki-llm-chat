@@ -196,7 +196,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 - Spare time: challenge agreed claims.
 - brief NAME --claims C1,C2: helper prompt. run claude|codex|opencode NAME --task T: headless worker,
   posts its result to you. spawn|kill claude|codex|opencode NAME, restart NAME: only when the human asks.
-- status: claims, unread, owed replies. Only a moderator or the human can close the room.
+- status: claims, unread, owed replies (status --blocking: only claims that keep the room open). Only a moderator or the human can close the room.
 - [image: PATH] in a message is a picture from the human: open PATH to see it.
 Start: run read.""" + (MOD_RULES if role == "moderator" else "")
 
