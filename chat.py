@@ -165,7 +165,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   Open or disputed claims keep the room open.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
-  position and stop, 4 = room closed: stop.
+  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you or human messages.
 - Spare time: challenge agreed claims.
 - brief NAME --claims C1,C2: helper prompt. spawn|kill claude|codex|opencode NAME: only when the human asks.
 - status: claims, unread, owed replies. Only a moderator or the human can close the room.
@@ -197,7 +197,7 @@ def cmd_post(c, a):
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
         mid = post(c, r["id"], alias, body, a.kind, to, a.re)
     print(mid)
-    if a.wait: return wait_loop(c, r["id"], alias, a.timeout)
+    if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
 
 def cmd_read(c, a):
@@ -215,14 +215,17 @@ def cmd_wait(c, a):
     rid, alias = get_room(c, a)["id"], me(a)
     ensure(c, rid, alias)
     reset(c, rid, alias)
-    return wait_loop(c, rid, alias, a.timeout)
+    return wait_loop(c, rid, alias, a.timeout, a.mine)
 
 
-def wait_loop(c, rid, alias, timeout):
+def wait_loop(c, rid, alias, timeout, mine=False):
     end = time.monotonic() + timeout
     while True:
         r = c.execute("select * from room where id=?", (rid,)).fetchone()
         msgs = unread(c, rid, alias)
+        if mine and msgs:
+            msgs = [m for m in msgs
+                    if alias in (m["recipients"] or "").split(",") or m["author"] == "human"]
         if msgs: deliver(c, rid, alias, msgs)  # idle polls stay read-only
         # terminal state wins over new messages, so steady traffic cannot run past the deadline
         if r["status"] == "closed":
@@ -243,7 +246,7 @@ def cmd_claim(c, a):
     with tx(c):
         mid = claim(c, r["id"], alias, a)
     print(mid)
-    if a.wait: return wait_loop(c, r["id"], alias, a.timeout)
+    if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
 
 def claim(c, rid, alias, a):
@@ -595,13 +598,13 @@ def main(argv=None):
     p = add("join"); p.add_argument("--role", choices=ROLES, default="lead"); p.add_argument("--runtime")
     p = add("post"); p.add_argument("text", nargs="?"); p.add_argument("--to"); p.add_argument("--re", type=int)
     p.add_argument("--kind", choices=KINDS, default="note"); p.add_argument("--wait", action="store_true")
-    p.add_argument("--timeout", type=int, default=540)
+    p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
     p = add("read"); p.add_argument("--all", action="store_true")
-    p = add("wait"); p.add_argument("--timeout", type=int, default=540)
+    p = add("wait"); p.add_argument("--timeout", type=int, default=540); p.add_argument("--mine", action="store_true")
     p = add("claim"); p.add_argument("id"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
     p.add_argument("--sev", choices=["low", "medium", "high", "critical"]); p.add_argument("--ev", nargs="+")
     p.add_argument("--method", choices=["read", "ran"]); p.add_argument("--note"); p.add_argument("--wait", action="store_true")
-    p.add_argument("--timeout", type=int, default=540)
+    p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
     add("status")
     p = add("close"); p.add_argument("text", nargs="?"); p.add_argument("--force", action="store_true")
     p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
