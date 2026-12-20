@@ -59,20 +59,20 @@ def keys_with_first():
     yield from keys_live()
 
 
-def command(db, rid, chosen, settings, ask=False):
+def command(db, rid, chosen, ask=False):
     """The wt command: agents side by side on top, chat pane below, moderator beside the chat pane."""
     agents = [x for x in chosen if x.get("role") != "moderator"]
     mod = next((x for x in chosen if x.get("role") == "moderator"), None)
-    line = lambda x: chat.launch_line(x["runtime"], x["alias"], settings, x.get("model"), x.get("effort"), ask, x.get("role", "lead"))
+    ap = lambda x: chat.agent_pane(db, rid, x["alias"], x["runtime"], x.get("model"), x.get("effort"), ask, x.get("role", "lead"))
     a0 = agents[0]
-    cmd = ["wt", "-w", rid, "new-tab", *chat.pane(db, rid, a0["alias"], line(a0)),
+    cmd = ["wt", "-w", rid, "new-tab", *ap(a0),
            ";", "split-pane", "-H", "-s", "0.3", *chat.pane(db, rid, "human", f"python {chat.q(chat.HERE)} ui")]
     if mod:
-        cmd += [";", "split-pane", "-V", "-s", "0.45", *chat.pane(db, rid, mod["alias"], line(mod)), ";", "move-focus", "left"]
+        cmd += [";", "split-pane", "-V", "-s", "0.45", *ap(mod), ";", "move-focus", "left"]
     cmd += [";", "move-focus", "up"]
     n = len(agents)
     for i, x in enumerate(agents[1:], 1):  # each split keeps 1/(n-i+1) of the focused pane: equal widths
-        cmd += [";", "split-pane", "-V", "-s", f"{(n - i) / (n - i + 1):.3f}", *chat.pane(db, rid, x["alias"], line(x))]
+        cmd += [";", "split-pane", "-V", "-s", f"{(n - i) / (n - i + 1):.3f}", *ap(x)]
     return cmd
 
 
@@ -90,7 +90,7 @@ def launch(chosen, folder=".", deadline="8h", ask=False, dry_run=False):
     for x in chosen:
         x["alias"] = "zeus" if x.get("role") == "moderator" else next(names)
         chat.ensure(c, rid, x["alias"], x.get("role", "lead"), x["runtime"])
-    cmd = command(db, rid, chosen, chat.claude_settings(db), ask)
+    cmd = command(db, rid, chosen, ask)
     if dry_run: return print(subprocess.list2cmdline(cmd))
     subprocess.Popen(cmd)
     chat.raise_window(f"{rid}: ")

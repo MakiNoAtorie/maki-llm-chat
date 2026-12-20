@@ -1,5 +1,5 @@
 """Self-check for launcher.py: python test_launcher.py"""
-import contextlib, io, tempfile
+import contextlib, io, json, tempfile
 import launcher
 
 
@@ -27,7 +27,8 @@ def test_command():
     for a in ("odin", "hera", "thor", "zeus", "human"): assert f"{rid}: {a}" in cmd, (a, rid, cmd)
     assert "-s 0.667" in cmd and "-s 0.500" in cmd, cmd  # three agents, equal widths
     zeus = open(f"{d}/.llmchat/{rid}-zeus.ps1", encoding="utf-8-sig").read()
-    assert "--role moderator" in zeus and "--model 'haiku'" in zeus, zeus
+    assert "--role moderator" in zeus and "--model 'haiku'" in zeus and "--session-id" in zeus, zeus
+    assert json.load(open(f"{d}/.llmchat/{rid}-zeus.json"))["session"] in zeus  # restart resumes this session
 
 
 def test_two_folders():
