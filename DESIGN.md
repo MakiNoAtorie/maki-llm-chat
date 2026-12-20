@@ -177,7 +177,10 @@ Pieces:
 - Defaults to keep: full permissions, visible panes, subscriptions for Claude and Codex, the paid DeepSeek
   key for opencode (`deepseek/...`, never the free `opencode/...-free` models).
 
-## Self-improvement mode (future, the human's design)
+## Self-improvement mode (built, the human's design)
+
+Built: `improve` (or `/improve` in `chat ui`), human or moderator only, posts the mode message below as a `[plan]`.
+Rules are text, not enforcement. The canary is a ready `up` command in that message, not a feature of its own.
 
 After a work session in any project, the human switches the room into self-improvement mode. The agents stop
 editing the project's files and instead improve llm-chat itself, based on what actually slowed them down.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """llm-chatbox: a local message bus for CLI agents. See DESIGN.md."""
-import argparse, json, os, re, sqlite3, subprocess, sys, threading, time, uuid
+import argparse, json, os, re, sqlite3, subprocess, sys, tempfile, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -351,6 +351,31 @@ def close(c, rid, alias, text, force):
     c.execute("update room set status='closed' where id=?", (rid,))
 
 
+def improve(c, rid, alias):
+    role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
+    if role not in ("moderator", "human"): die("only a moderator or the human can start self-improvement mode")
+    root, canary = HERE.parent, Path(tempfile.gettempdir()) / "llmchat-canary"
+    post(c, rid, alias, f"""SELF-IMPROVEMENT MODE. Stop editing this project's files: they are read-only for you now.
+Improve llm-chat itself ({root}), based on what slowed you down in this room.
+1. Friction first: each lead posts claims (wasted turns or tokens, confusion, breakage), with room message ids as evidence.
+2. Work on a copy: git -C {q(root)} worktree add ../llmchat-ALIAS -b ALIAS/improve. Never edit the live chat.py:
+   other rooms run on it. One writer per file, announced with [split]. Run python test_chat.py in your worktree.
+3. Canary: fresh cheap agents run a tiny fixed task on your worktree's chat.py in a throwaway room, in their own window:
+   python WORKTREE/chat.py up "canary: add a one-line docstring to hello.py, agree, close" --dir {q(canary)} --left claude
+   --left-model haiku --right opencode --right-model deepseek/deepseek-v4-flash --mod claude --mod-model haiku --deadline 15m
+   (make the folder and an empty hello.py first). Read its transcript (export): did they follow the rules, stay awake until
+   close, how many messages and characters.
+4. Done when tests pass, the canary run is clean and the other lead reviewed every claim. The human approves each merge
+   into the program; then remove the worktree and branch.""", "plan")
+
+
+def cmd_improve(c, a):
+    rid, alias = get_room(c, a)["id"], me(a)
+    with tx(c):
+        improve(c, rid, alias)
+    print("self-improvement mode posted")
+
+
 def cmd_close(c, a):
     rid, alias = get_room(c, a)["id"], me(a)
     with tx(c):
@@ -435,7 +460,7 @@ def cmd_ui(c, a):
                 sys.stdout.flush()
 
     threading.Thread(target=feed, daemon=True).start()
-    print(f"room {rid}: type to post as {alias}. '@name text' addresses someone. /status /close /quit")
+    print(f"room {rid}: type to post as {alias}. '@name text' addresses someone. /status /close /improve /quit")
     while True:
         try:
             line = getline().strip()
@@ -449,6 +474,7 @@ def cmd_ui(c, a):
                 to = re.match(r"@([\w,-]+)\s+(.+)", line)
                 with tx(c):
                     if line.split() in (["/close"], ["/close", "--force"]): close(c, rid, alias, None, "--force" in line)
+                    elif line == "/improve": improve(c, rid, alias)
                     elif to: post(c, rid, alias, to[2], to=to[1])
                     else: post(c, rid, alias, line)
         except SystemExit:  # die() already printed why
@@ -691,6 +717,7 @@ def main(argv=None):
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
     add("status")
     p = add("close"); p.add_argument("text", nargs="?"); p.add_argument("--force", action="store_true")
+    add("improve")
     p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
     add("export")
     add("ui")

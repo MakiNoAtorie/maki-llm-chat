@@ -225,6 +225,11 @@ def test_mine():
     run("post", "anyone?", "--room", "mine", who="mo")
     assert run("wait", "--mine", "--timeout", "1", "--room", "mine", who="me")[0] == 0  # moderator always wakes
 
+    assert "only a moderator" in run("improve", "--room", "mine", who="me")[1]
+    assert run("improve", "--room", "mine", who="mo")[0] == 0
+    rc, out = run("wait", "--mine", "--timeout", "1", "--room", "mine", who="me")
+    assert rc == 0 and "SELF-IMPROVEMENT MODE" in out and "worktree add" in out, out
+
     # held files: latest [split] per author, 'release' clears
     run("post", "I edit chat.py and docs/DESIGN.md, e.g. tests", "--kind", "split", "--room", "mine", who="x")
     out = run("status", "--room", "mine", who="me")[1]
