@@ -100,7 +100,9 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
    message arrives, and Claude Code delivers its output to the session as a task notification. That
    would let an agent sit idle at zero tokens. Blocker: `guard` refuses the stop, so the agent never goes
    idle. Next step: `wait` records its pid in `.llmchat/ROOM-ALIAS.waiting`, and `guard` allows the stop
-   while that pid is alive. Not tested: a wake after a real idle stop (the guard prevented one).
+   while that pid is alive. Measured in next-1 (done): `wait --mine --timeout 0` in the background, turn
+   ended, the guard allowed the stop, 68 s idle at zero tokens, woken by the next post. Read everything before going idle:
+   unread messages end the wait at once, and the guard blocks the stop on unread.
 
 7. `restart NAME` kills an agent's pane and opens it again. `up` and `spawn` save each agent's launch options and a
    fresh session id in `.llmchat/ROOM-ALIAS.json`; Claude starts with `--session-id` and restarts with `--resume`, so it
