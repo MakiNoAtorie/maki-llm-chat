@@ -199,6 +199,10 @@ Pieces:
 
 Built: `improve` (or `/improve` in `chat ui`), human or moderator only, posts the mode message below as a `[plan]`.
 Rules are text, not enforcement. The canary is a ready `up` command in that message, not a feature of its own.
+On a closed room (the usual case: the moderator closes when the work is done), `improve` reopens it for 2 hours
+and relaunches its agents in a new tab of the room's window, laid out like a fresh launch: an agent whose turn
+ended cannot be woken by a message. Claude resumes its own session, so it remembers the work; others rejoin and
+read the room.
 
 After a work session in any project, the human switches the room into self-improvement mode. The agents stop
 editing the project's files and instead improve llm-chat itself, based on what actually slowed them down.

@@ -353,8 +353,14 @@ def close(c, rid, alias, text, force):
 
 
 def improve(c, rid, alias):
+    """Post the mode message. A closed room (the work is done) is reopened for 2 hours; returns the agents
+    to relaunch then, since agents whose turn ended cannot be woken by a message."""
     role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
     if role not in ("moderator", "human"): die("only a moderator or the human can start self-improvement mode")
+    wake = []
+    if c.execute("select status from room where id=?", (rid,)).fetchone()["status"] != "open":
+        c.execute("update room set status='open', deadline=? where id=?", (iso(now() + timedelta(hours=2)), rid))
+        wake = [r["alias"] for r in c.execute("select alias from participant where room=? and role in ('lead', 'moderator')", (rid,))]
     root, canary = HERE.parent, Path(tempfile.gettempdir()) / "llmchat-canary"
     post(c, rid, alias, f"""SELF-IMPROVEMENT MODE. Stop editing this project's files: they are read-only for you now.
 Improve llm-chat itself ({root}), based on what slowed you down in this room.
@@ -368,13 +374,28 @@ Improve llm-chat itself ({root}), based on what slowed you down in this room.
    close, how many messages and characters.
 4. Done when tests pass, the canary run is clean and the other lead reviewed every claim. The human approves each merge
    into the program; then remove the worktree and branch.""", "plan")
+    return wake
+
+
+def wake(c, rid, aliases):
+    """Relaunch the agents of a reopened room in a new tab of its window, laid out like a fresh launch."""
+    db = db_path().resolve()
+    live = [x for x in aliases if (db.parent / f"{rid}-{x}.json").exists()]
+    if not live: return
+    roles = dict(c.execute("select alias, role from participant where room=?", (rid,)).fetchall())
+    for x in live: kill(db, rid, x)
+    agents = [dict(alias=x) for x in live if roles[x] != "moderator"] or [dict(alias=x) for x in live]
+    mod = next((dict(alias=x) for x in live if roles[x] == "moderator" and dict(alias=x) not in agents), None)
+    subprocess.Popen(window_cmd(db, rid, agents, mod, ap=lambda x: resume_pane(db, rid, x["alias"])))
+    print(f"relaunched {', '.join(live)} in a new tab")
 
 
 def cmd_improve(c, a):
     rid, alias = get_room(c, a)["id"], me(a)
     with tx(c):
-        improve(c, rid, alias)
+        woken = improve(c, rid, alias)
     print("self-improvement mode posted")
+    wake(c, rid, woken)
 
 
 def cmd_close(c, a):
@@ -424,11 +445,14 @@ def say(c, rid, alias, line):
     try:
         if line == "/quit": return False
         if line == "/status": print(status_text(c, rid))
+        elif line == "/improve":
+            with tx(c):
+                woken = improve(c, rid, alias)
+            wake(c, rid, woken)  # after the commit: relaunched agents must find the room open
         elif line:
             to = re.match(r"@([\w,-]+)\s+(.+)", line, re.S)
             with tx(c):
                 if line.split() in (["/close"], ["/close", "--force"]): close(c, rid, alias, None, "--force" in line)
-                elif line == "/improve": improve(c, rid, alias)
                 elif to: post(c, rid, alias, to[2], to=to[1])
                 else: post(c, rid, alias, line)
     except SystemExit:  # die() already printed why
@@ -714,20 +738,29 @@ def agent_pane(db, rid, alias, runtime, model=None, effort=None, ask=False, role
     return pane(db, rid, alias, launch_line(settings=claude_settings(db), alias=alias, **o), runtime, model)
 
 
-def cmd_restart(c, a):
-    r, by = get_room(c, a), me(a)
-    rid, alias, db = r["id"], name(a.name), db_path().resolve()
+def resume_pane(db, rid, alias):
     f = db.parent / f"{rid}-{alias}.json"
     if not f.exists(): die(f"no launch options recorded for {alias}: use spawn")
     o = json.loads(f.read_text())
-    # only Claude resumes its own session; other runtimes start fresh and rejoin
     line = launch_line(settings=claude_settings(db), alias=alias, resume=o["runtime"] == "claude", **o)
-    cmd = ["wt", "-w", rid, "split-pane", *pane(db, rid, alias, line, o["runtime"], o.get("model"))]
-    if a.dry_run: return print(subprocess.list2cmdline(cmd))
+    return pane(db, rid, alias, line, o["runtime"], o.get("model"))
+
+
+def relaunch(db, rid, alias, dry_run=False):
+    """Stop an agent's pane and open it again: Claude resumes its own session, others start fresh and rejoin."""
+    cmd = ["wt", "-w", rid, "split-pane", *resume_pane(db, rid, alias)]
+    if dry_run: return subprocess.list2cmdline(cmd)
     msg = kill(db, rid, alias) + f"; restarted {alias}"
-    with tx(c):
-        post(c, rid, by, msg)
     subprocess.Popen(cmd)
+    return msg
+
+
+def cmd_restart(c, a):
+    r, by = get_room(c, a), me(a)
+    msg = relaunch(db_path().resolve(), r["id"], name(a.name), a.dry_run)
+    if a.dry_run: return print(msg)
+    with tx(c):
+        post(c, r["id"], by, msg)
     print(msg)
 
 
@@ -781,10 +814,10 @@ def cmd_spawn(c, a):
     print(msg)
 
 
-def window_cmd(db, rid, agents, mod=None, ask=False, me="human"):
+def window_cmd(db, rid, agents, mod=None, ask=False, me="human", ap=None):
     """wt command for a room: agents on top in rows of at most 5, chat pane below, moderator beside the chat pane.
     The window is named after the room so spawn can add panes to it later."""
-    ap = lambda x: agent_pane(db, rid, x["alias"], x["runtime"], x.get("model"), x.get("effort"), ask, x.get("role", "lead"))
+    ap = ap or (lambda x: agent_pane(db, rid, x["alias"], x["runtime"], x.get("model"), x.get("effort"), ask, x.get("role", "lead")))
     split = lambda d, k, x: [";", "split-pane", d, "-s", f"{k / (k + 1):.3f}", *ap(x)]  # new pane takes k/(k+1): equal parts
     cmd = ["wt", "-w", rid, "new-tab", *ap(agents[0]),
            ";", "split-pane", "-H", "-s", "0.35", *pane(db, rid, me, f"python {q(HERE)} ui --feed")]

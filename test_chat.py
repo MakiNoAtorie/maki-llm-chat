@@ -226,7 +226,20 @@ def main():
     test_discord()
     test_swarm()
     test_mine()
+    test_improve_closed()
     print("ok")
+
+
+def test_improve_closed():
+    # the work is done and the room closed: /improve reopens it (agents with no saved pane are not relaunched)
+    run("init", "done", "--id", "done")
+    run("join", "--room", "done", who="odin")
+    assert run("close", "--room", "done", who="human")[0] == 0
+    rc, out = run("send", stdin="/improve", who="human", CHAT_ROOM="done")
+    assert rc == 0 and "is closed" not in out, out
+    st = run("status", "--room", "done", who="odin")[1]
+    assert "closed" not in st.splitlines()[0], st
+    assert "SELF-IMPROVEMENT MODE" in run("read", "--room", "done", who="odin")[1]
 
 
 def test_mine():
