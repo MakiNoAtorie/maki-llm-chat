@@ -229,6 +229,7 @@ def main():
     test_swarm()
     test_mine()
     test_improve_closed()
+    test_planner()
     print("ok")
 
 
@@ -347,6 +348,17 @@ def test_discord():
     assert not sent and len(history("disc")) == 4, sent  # idempotent
     try: db.config({}); assert False
     except SystemExit: pass
+
+
+def test_planner():
+    run("init", "plan", "--id", "plan")
+    first = run("join", "--room", "plan", who="ann")[1]
+    second = run("join", "--room", "plan", who="bob")[1]
+    mod = run("join", "--room", "plan", "--role", "moderator", who="mo")[1]
+    again = run("join", "--room", "plan", who="ann")[1]  # rejoin keeps the planner
+    assert "You are the PLANNER" in first and "You are the PLANNER" in again, first
+    assert "ann is the PLANNER" in second and "You are the PLANNER" not in second, second
+    assert "PLANNER" not in mod and "read --all" in mod and "--kind split" in mod, mod
 
 
 if __name__ == "__main__":

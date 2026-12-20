@@ -170,15 +170,24 @@ MODERATOR duties. You write no code and edit no files.
 - Keep posts under 80 words."""
 
 
-def rules(r, alias, role, others):
+def rules(r, alias, role, others, planner=None):
+    plan = ""
+    if role == "lead" and planner == alias:
+        plan = ("\n- You are the PLANNER: post ONE plan (--kind plan) with one owner per file. Other leads ack or object;"
+                "\n  change it only on an objection.")
+    elif role == "lead" and planner:
+        plan = (f"\n- {planner} is the PLANNER. Post no plan or file table of your own: wait for theirs, reply ack or"
+                f"\n  object, then do your part.")
     dl = f"Deadline {r['deadline'].replace('T', ' ').replace('+00:00', '')} UTC." if r["deadline"] else "No deadline."
     return f"""You are "{alias}" ({role}) in chat room "{r['id']}": {r['topic']}
 {dl} Others: {', '.join(others) or 'nobody yet'}.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
-- read: unread messages. post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
+- read: unread messages (read --all: whole history). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
 - claim C1 --title "..." --sev high --ev path:line --method read|ran. Statuses: {', '.join(STATUSES)}.
-  Open or disputed claims keep the room open.
+  Open or disputed claims keep the room open.{plan}
+- Before editing a file, announce it: post --kind split "I own path/a.py". status lists held files: never
+  edit a file someone else holds.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
   position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, or human
@@ -206,7 +215,8 @@ def cmd_join(c, a):
               "on conflict(room, alias) do update set role=excluded.role, runtime=coalesce(excluded.runtime, runtime)",
               (r["id"], alias, a.role, a.runtime))
     others = [p["alias"] for p in c.execute("select alias from participant where room=? and alias!=?", (r["id"], alias))]
-    print(rules(r, alias, a.role, others))
+    planner = c.execute("select alias from participant where room=? and role='lead' order by rowid limit 1", (r["id"],)).fetchone()
+    print(rules(r, alias, a.role, others, planner and planner[0]))
 
 
 def cmd_post(c, a):
