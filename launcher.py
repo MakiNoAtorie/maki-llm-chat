@@ -97,6 +97,7 @@ def launch(chosen, folder=".", deadline="8h", ask=False, dry_run=False):
     cmd = command(db, rid, chosen, ask)
     if dry_run: return print(subprocess.list2cmdline(cmd))
     subprocess.Popen(cmd)
+    chat.start_helpers(db, rid)
     chat.raise_window(f"{rid}: ")
     print(rid)
 
@@ -114,8 +115,12 @@ def main(argv=None):
     ap.add_argument("--ask", action="store_true", help="keep permission prompts")
     ap.add_argument("--dry-run", action="store_true", help="print the wt command instead of running it")
     ap.add_argument("--install", action="store_true", help="put the llm-chat command on PATH")
+    ap.add_argument("--discord", action="store_true", help="set up the Discord bridge once; later launches start it")
     a = ap.parse_args(argv)
     if a.install: return install()
+    if a.discord:
+        import discord_bridge
+        return discord_bridge.setup()
     items = load()
     chosen = pick(items)
     if not chosen: return print("cancelled")

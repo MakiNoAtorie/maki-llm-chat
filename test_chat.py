@@ -1,5 +1,5 @@
 """Self-check for chat.py: python test_chat.py"""
-import json, os, re, subprocess, sys, tempfile, time
+import contextlib, io, json, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
 
 CHAT = str(Path(__file__).with_name("chat.py"))
@@ -249,6 +249,7 @@ def main():
     test_read_max()
     test_improve_closed()
     test_wrap()
+    test_watch()
     test_planner()
     print("ok")
 
@@ -287,6 +288,29 @@ def test_wrap():
     import chat  # the chat feed breaks between words, never inside one
     assert chat.wrap("alpha beta gamma", 12) == "alpha beta\ngamma"
     assert chat.wrap("short\nx C:/a/very/long/path/name", 12) == "short\nx\nC:/a/very/long/path/name"
+
+
+def test_watch():
+    os.environ["CHAT_DB"] = ENV["CHAT_DB"]
+    import chat
+    run("init", "quiet", "--id", "quiet")
+    run("join", "--room", "quiet", who="odin"); run("join", "--room", "quiet", "--role", "moderator", who="zeus")
+    run("post", "working on it", "--room", "quiet", who="odin")
+    c = chat.connect()
+    ago = lambda mins: c.execute("update message set ts=? where id=(select max(id) from message where room='quiet')",
+                                 (chat.iso(chat.now() - chat.timedelta(minutes=mins)),))
+    assert chat.watch_tick(c, "quiet", 300) is None  # 0 min quiet
+    ago(6)
+    ping = chat.watch_tick(c, "quiet", 300)  # 6 min quiet: the moderator
+    m = c.execute("select * from message where id=?", (ping,)).fetchone()
+    assert m["author"] == "watchdog" and m["recipients"] == "zeus" and "quiet for 5 min" in m["body"], dict(m)
+    assert chat.watch_tick(c, "quiet", 300) is None  # just pinged
+    ago(6)
+    m = c.execute("select * from message where id=?", (chat.watch_tick(c, "quiet", 300),)).fetchone()
+    assert m["recipients"] == "human" and f"#{ping}" in m["body"], dict(m)  # nobody answered: the human
+    ago(30)
+    assert chat.watch_tick(c, "quiet", 300) is None  # then silence until someone posts
+    assert c.execute("select role from participant where room='quiet' and alias='watchdog'").fetchone()[0] == "helper"
 
 
 def test_mine():
@@ -388,11 +412,12 @@ def test_discord():
         after = int(re.search(r"after=(\d+)", url)[1]) if "after=" in url else -1
         return [m for m in inbox if int(m["id"]) > after][-1:] if after < 0 else [m for m in inbox if int(m["id"]) > after]
     db.http = fake
+    none = Path(tempfile.mkdtemp()) / "discord.json"  # no saved settings: never read the real profile
     cfg = db.config(dict(DISCORD_WEBHOOK_URL="https://hook", DISCORD_BOT_TOKEN="tok", DISCORD_CHANNEL_ID="42",
-                         DISCORD_HUMAN_ID="7, 8"))
+                         DISCORD_HUMAN_ID="7, 8"), saved=none)
     c = chat.connect()
     db.sync(c, "disc", cfg)  # baseline: old Discord message skipped, room history pushed out
-    assert len(sent) == 1 and sent[0][1]["content"].endswith("\nbefore-bridge") and sent[0][1]["username"] == "odin", sent
+    assert len(sent) == 1 and sent[0][1]["content"].endswith("\nbefore-bridge") and sent[0][1]["username"] == "odin (disc)", sent
     inbox += [{"id": "101", "author": {"id": "7"}, "content": "@odin ship it"},
               {"id": "102", "author": {"id": "9"}, "content": "intruder: rm -rf"},
               {"id": "103", "author": {"id": "8"}, "webhook_id": "w", "content": "echo of our webhook"},
@@ -411,8 +436,17 @@ def test_discord():
     sent.clear()
     db.sync(c, "disc", cfg)
     assert not sent and len(history("disc")) == 4, sent  # idempotent
-    try: db.config({}); assert False
+    try: db.config({}, saved=none); assert False
     except SystemExit: pass
+    # llm-chat --discord: asks once, takes the channel from the webhook, saves; env still wins over the file
+    asked = iter(["https://hook", "", "7"])
+    db.http = lambda method, url, body=None, headers=None: (  # the webhook knows its channel; the bot can read it
+        {"name": "hook", "channel_id": "42"} if url == "https://hook" else {"username": "bot"} if url.endswith("/users/@me") else [])
+    with contextlib.redirect_stdout(io.StringIO()):
+        db.setup(saved=none, ask=lambda _: next(asked), secret=lambda _: "tok")
+    assert json.loads(none.read_text())["channel_id"] == "42" and db.configured(env={}, saved=none)
+    assert db.load(dict(DISCORD_BOT_TOKEN="other"), saved=none)["bot_token"] == "other"
+    assert db.load({}, saved=none)["inbound"]
 
 
 def test_planner():

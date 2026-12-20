@@ -459,6 +459,7 @@ def wake(c, rid, aliases):
     agents = [dict(alias=x) for x in live if roles[x] != "moderator"] or [dict(alias=x) for x in live]
     mod = next((dict(alias=x) for x in live if roles[x] == "moderator" and dict(alias=x) not in agents), None)
     subprocess.Popen(window_cmd(db, rid, agents, mod, ap=lambda x: resume_pane(db, rid, x["alias"])))
+    start_helpers(db, rid)  # both stopped when the room closed
     print(f"relaunched {', '.join(live)} in a new tab")
 
 
@@ -620,7 +621,8 @@ def cmd_discord(c, a):
             discord_bridge.sync(c, rid, cfg)
         except (urllib.error.URLError, OSError) as e:
             print(f"discord: {e}", file=sys.stderr)
-        if a.once or c.execute("select status from room where id=?", (rid,)).fetchone()[0] == "closed": return
+        r = c.execute("select * from room where id=?", (rid,)).fetchone()
+        if a.once or r["status"] == "closed" or deadline_passed(r): return
         time.sleep(a.every)
 
 
@@ -921,6 +923,57 @@ def window_cmd(db, rid, agents, mod=None, ask=False, me="human", ap=None):
     return cmd + [";", "move-focus", "first"] + [";", "move-focus", "nextInOrder"] * (n + 1)
 
 
+def background(db, rid, alias, *args):
+    """Run `chat.py ARGS` for the room with no window (a helper, not an agent); chat kill ALIAS stops it."""
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    with open(db.parent / f"{rid}-{alias}.log", "a", encoding="utf-8") as log:
+        p = subprocess.Popen([sys.executable, str(HERE), *args, "--room", rid], stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, env=dict(os.environ, CHAT_DB=str(db), CHAT_AS=alias), creationflags=flags)
+    (db.parent / f"{rid}-{alias}.pid").write_text(str(p.pid))
+
+
+def start_helpers(db, rid):
+    """Every launched room gets the watchdog timer, and the Discord bridge once llm-chat --discord saved settings."""
+    import discord_bridge
+    background(db, rid, "watchdog", "watch")
+    if discord_bridge.configured(): background(db, rid, "discord", "discord")
+
+
+QUIET = {"lead": "Room quiet for {m} min. Post your status or next step; if the work is done, ask the human to close.",
+         "moderator": "Room quiet for {m} min while open. Check status: ping a stalled lead --to them with the next concrete "
+                      "step, or post a summary and close if the work is done.",
+         "human": "Room quiet for {m} min and nobody answered my ping (#{n}). A pane may have died: look at the agents, "
+                  "restart one with chat restart NAME, or /close."}
+
+
+def watch_tick(c, rid, quiet):
+    """One look at the room: quiet for QUIET seconds pings the moderator (or the leads); quiet again after that,
+    the human. Then nothing until someone posts. Returns the message id it posted, if any."""
+    last = c.execute("select * from message where room=? order by id desc limit 1", (rid,)).fetchone()
+    if not last or now() - datetime.fromisoformat(last["ts"]) < timedelta(seconds=quiet): return None
+    if last["author"] == "watchdog" and last["recipients"] == "human": return None
+    if last["author"] == "watchdog":
+        to, text = "human", QUIET["human"].format(m=2 * quiet // 60, n=last["id"])
+    else:
+        roles = c.execute("select alias, role from participant where room=? and role in ('lead', 'moderator') order by rowid", (rid,)).fetchall()
+        mods = [x["alias"] for x in roles if x["role"] == "moderator"]
+        to = ",".join(mods or [x["alias"] for x in roles]) or "human"
+        text = QUIET["moderator" if mods else "lead" if roles else "human"].format(m=quiet // 60, n=last["id"])
+    with tx(c):
+        ensure(c, rid, "watchdog", "helper")
+        return post(c, rid, "watchdog", text, to=to)
+
+
+def cmd_watch(c, a):
+    rid = get_room(c, a)["id"]
+    while True:
+        r = c.execute("select * from room where id=?", (rid,)).fetchone()
+        if r["status"] == "closed" or deadline_passed(r): return
+        watch_tick(c, rid, a.quiet)
+        if a.once: return
+        time.sleep(a.every)
+
+
 def cmd_up(c, a):
     db = Path(a.dir).resolve() / ".llmchat" / "chat.db"
     c = connect(db)
@@ -940,6 +993,7 @@ def cmd_up(c, a):
         print("warning: Codex has no chat guard hook; run: hooks --install-codex", file=sys.stderr)
     if a.dry_run: return print(subprocess.list2cmdline(cmd))
     subprocess.Popen(cmd)
+    start_helpers(db, rid)
     raise_window(f"{rid}: ")
     print(rid)
 
@@ -975,6 +1029,9 @@ def main(argv=None):
     add("guard")
     add("statusline", help="Claude status line: the pane's name in its model colour")
     p = add("hooks"); p.add_argument("--install-codex", action="store_true")
+    p = add("watch", help="room timer: pings the moderator after QUIET quiet seconds, then the human")
+    p.add_argument("--quiet", type=int, default=300); p.add_argument("--every", type=float, default=30)
+    p.add_argument("--once", action="store_true")
     p = add("discord"); p.add_argument("--every", type=float, default=5); p.add_argument("--once", action="store_true")
     p = add("spawn"); p.add_argument("runtime", choices=RUNTIMES); p.add_argument("name")
     p.add_argument("--model", help="e.g. sonnet, gpt-6.2-sol, deepseek/deepseek-v4-pro"); p.add_argument("--replace", metavar="OLD")

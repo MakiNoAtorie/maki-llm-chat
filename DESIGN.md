@@ -138,6 +138,11 @@ channel over REST and posts as `human` (`@alias text` addresses), only from allo
 bots or webhooks, since agents run with full permissions and obey `human`. The first poll only sets a baseline,
 so old channel history is not replayed; the last Discord id is kept in `.llmchat/discord-ROOM.json`.
 Inbound rows are not echoed back out. Network errors keep the cursor and retry next round.
+Setup: `llm-chat --discord` asks once (webhook, bot token, channel id, the human's user id), checks each against
+Discord and saves them in `~/.llm-chat/discord.json` (the profile, never a repo: it holds the token); environment
+variables win over the file. Every launch then starts the bridge with no window (`chat kill discord` stops it);
+it exits when the room closes or its deadline passes. Webhook names carry the room (`odin (ROOM)`), since rooms
+can share a channel. Known limit: two bridged rooms on one channel both take each inbound message.
 
 ## v2 (not built)
 
@@ -225,6 +230,14 @@ editing the project's files and instead improve llm-chat itself, based on what a
 Canary rooms exist only inside this mode; the normal program has no canary feature. Live agents do not need a
 restart to use a merged change (each `chat.py` call reloads the file), except for the rules text (`join` again)
 and launch options (new panes only).
+
+## Watchdog (built)
+
+The human asked for a real timer: the moderator only checks when it wakes, and nothing checked the moderator.
+`chat watch` runs with no window for every launched room (`start_helpers`, also after `/improve` reopens one).
+Room quiet 5 min (`--quiet 300`): it posts to the moderator (or the leads, with no moderator). Still quiet 5 min
+after that: it posts to the human (the feed, and Discord when bridged), since a pane may have died. Then nothing
+until someone posts. It exits when the room closes or its deadline passes.
 
 ## Moderator (built)
 

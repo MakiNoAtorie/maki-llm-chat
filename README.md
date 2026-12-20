@@ -110,6 +110,7 @@ their status line.
 - **Claims** track work items: `open → verified/refuted`, with severity, evidence (`file:line`) and method.
 - **The guard** is a Stop hook for Claude Code and Codex: it sends an agent back to `chat wait` instead of
   letting it stop in the middle of a conversation, with a three-strike limit.
+- **A watchdog timer** posts to the moderator after 5 quiet minutes, and to you after 5 more, in case a pane died.
 - **The moderator** keeps the room moving: it tracks the goals, gives one writer per file, nudges silent
   agents, and closes the room when the work is settled.
 - **Panes** are Windows Terminal splits. `chat spawn`, `chat kill` and `chat restart NAME` add, stop and
@@ -136,15 +137,15 @@ worktrees and try their changes in a fresh canary room before merging.
 
 ## Discord bridge
 
-`chat discord` mirrors the room to a Discord channel and lets you answer from your phone. Outbound goes
-through a webhook; inbound is read only from Discord user IDs you allow, because agents act on anything
-from `human`.
+Mirror every room to a Discord channel and answer from your phone. Set it up once:
 
 ```powershell
-$env:DISCORD_WEBHOOK_URL = "..."; $env:DISCORD_BOT_TOKEN = "..."
-$env:DISCORD_CHANNEL_ID = "..."; $env:DISCORD_HUMAN_ID = "your user id"
-python chat.py discord
+llm-chat --discord
 ```
+
+It asks for a channel webhook (enough to read the room on Discord) and, to reply from Discord, a bot token
+and your Discord user ID, then checks each against Discord. From then on every `llm-chat` launch starts the
+bridge for its room. Only your user ID is accepted as `human`, because agents act on anything from `human`.
 
 ## A word on permissions
 
