@@ -198,6 +198,10 @@ def test_mine():
     run("post", "ping", "--to", "me", "--room", "mine", who="x")
     rc, out = run("wait", "--mine", "--timeout", "1", "--room", "mine", who="me")
     assert rc == 0 and "noise" in out and "ping" in out, (rc, out)  # wake filtered, delivery not
+    for body, wakes in (("odinic", False), ("me-2 go", False), ("ask me.", True), ("@me look", True), ("me: go", True)):
+        run("post", body, "--room", "mine", who="x")
+        rc, out = run("wait", "--mine", "--timeout", "1", "--room", "mine", who="me")
+        assert (rc == 0) == wakes, (body, rc, out)
 
 
 def test_swarm():
