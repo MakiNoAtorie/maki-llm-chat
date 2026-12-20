@@ -228,6 +228,7 @@ def main():
     test_discord()
     test_swarm()
     test_mine()
+    test_read_max()
     test_improve_closed()
     print("ok")
 
@@ -242,6 +243,16 @@ def test_improve_closed():
     st = run("status", "--room", "done", who="odin")[1]
     assert "closed" not in st.splitlines()[0], st
     assert "SELF-IMPROVEMENT MODE" in run("read", "--room", "done", who="odin")[1]
+
+
+def test_read_max():
+    run("init", "rmax", "--id", "rmax")
+    run("join", "--room", "rmax", who="me")
+    for i in range(3): run("post", f"m{i}", "--room", "rmax", who="x")
+    rc, out = run("read", "--max", "2", "--room", "rmax", who="me")
+    assert "m0" in out and "m1" in out and "m2" not in out and "+1 more" in out, out
+    rc, out = run("read", "--room", "rmax", who="me")
+    assert "m2" in out and "m0" not in out, out
 
 
 def test_mine():

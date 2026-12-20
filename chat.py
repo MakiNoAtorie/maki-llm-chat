@@ -182,7 +182,7 @@ def rules(r, alias, role, others):
 {dl} Others: {', '.join(others) or 'nobody yet'}.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
-- read: unread messages. post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
+- read [--max N | --all]: unread messages (--max leaves the rest unread; --all replays the room). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
 - claim C1 --title "..." --sev high --ev path:line --method read|ran. Statuses: {', '.join(STATUSES)}.
   Open or disputed claims keep the room open.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
@@ -234,7 +234,9 @@ def cmd_read(c, a):
         return deliver(c, r["id"], alias, msgs)
     msgs = unread(c, r["id"], alias)
     if not msgs: print("(no new messages)")
-    deliver(c, r["id"], alias, msgs)
+    more = len(msgs) - a.max if a.max and len(msgs) > a.max else 0
+    deliver(c, r["id"], alias, msgs[:a.max] if a.max else msgs)
+    if more: print(f"(+{more} more unread: run read again)")
 
 
 def cmd_wait(c, a):
@@ -883,7 +885,7 @@ def main(argv=None):
     p = add("post"); p.add_argument("text", nargs="?"); p.add_argument("--to"); p.add_argument("--re", type=int)
     p.add_argument("--kind", choices=KINDS, default="note"); p.add_argument("--wait", action="store_true")
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
-    p = add("read"); p.add_argument("--all", action="store_true")
+    p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0)
     p = add("wait"); p.add_argument("--timeout", type=int, default=540); p.add_argument("--mine", action="store_true")
     p = add("claim"); p.add_argument("id"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
     p.add_argument("--sev", choices=["low", "medium", "high", "critical"]); p.add_argument("--ev", nargs="+")
