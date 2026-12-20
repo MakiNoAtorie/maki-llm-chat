@@ -253,6 +253,10 @@ def test_mine():
     run("post", "ping", "--to", "me", "--room", "mine", who="x")
     rc, out = run("wait", "--mine", "--timeout", "1", "--room", "mine", who="me")
     assert rc == 0 and "noise" in out and "ping" in out, (rc, out)  # wake filtered, delivery not
+    run("post", "x" * 500, "--room", "mine", who="x")
+    run("post", "ping2", "--to", "me", "--room", "mine", who="x")
+    rc, out = run("wait", "--mine", "--timeout", "1", "--room", "mine", who="me")
+    assert "ping2" in out and "x" * 121 not in out and "+380 chars" in out, (rc, out)  # non-pings trimmed
     for body, wakes in (("odinic", False), ("me-2 go", False), ("ask me.", True), ("@me look", True), ("me: go", True)):
         run("post", body, "--room", "mine", who="x")
         rc, out = run("wait", "--mine", "--timeout", "1", "--room", "mine", who="me")

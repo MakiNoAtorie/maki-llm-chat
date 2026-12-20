@@ -123,13 +123,19 @@ def post(c, rid, author, body, kind="note", to=None, re_=None, claim=None):
     return cur.lastrowid
 
 
-def fmt(m):
+BRIEF = 120
+
+
+def fmt(m, brief=False):
     t = datetime.fromisoformat(m["ts"]).astimezone().strftime("%H:%M:%S")
     head = f"#{m['id']} {t} {m['author']}"
     if m["recipients"]: head += f" -> {m['recipients']}"
     if m["kind"] != "note": head += f" [{m['kind']}]"
     if m["re"]: head += f" re #{m['re']}"
-    return f"{head}\n{m['body']}\n"
+    body = m["body"]
+    if brief and len(body) > BRIEF:  # --mine: messages not addressed to you are headlines only
+        body = f"{body[:BRIEF]}... [+{len(body) - BRIEF} chars: read --all]"
+    return f"{head}\n{body}\n"
 
 
 def unread(c, rid, alias):
@@ -137,8 +143,8 @@ def unread(c, rid, alias):
     return c.execute("select * from message where room=? and id>? and author!=? order by id", (rid, cur, alias)).fetchall()
 
 
-def deliver(c, rid, alias, msgs):
-    for m in msgs: print(fmt(m))
+def deliver(c, rid, alias, msgs, brief=lambda m: False):
+    for m in msgs: print(fmt(m, brief(m)))
     sys.stdout.flush()
     if msgs: c.execute("update participant set cursor=max(cursor, ?) where room=? and alias=?", (msgs[-1]["id"], rid, alias))
     reset(c, rid, alias)
@@ -264,7 +270,7 @@ def _wait(c, rid, alias, timeout, mine, beat):
         msgs = unread(c, rid, alias)
         if mine and not any(pings(alias, m, mods) for m in msgs):
             msgs = []  # --mine filters the wake, not the delivery: on a ping, deliver everything unread
-        if msgs: deliver(c, rid, alias, msgs)  # idle polls stay read-only
+        if msgs: deliver(c, rid, alias, msgs, (lambda m: not pings(alias, m, mods)) if mine else (lambda m: False))  # idle polls stay read-only
         # terminal state wins over new messages, so steady traffic cannot run past the deadline
         if r["status"] == "closed":
             print("room closed: stop.")
