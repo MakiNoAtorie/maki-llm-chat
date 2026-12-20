@@ -161,3 +161,25 @@ Pieces:
     becomes active when a task starts there.
 - Defaults to keep: full permissions, visible panes, subscriptions for Claude and Codex, the paid DeepSeek
   key for opencode (`deepseek/...`, never the free `opencode/...-free` models).
+
+## Self-improvement mode (future, the human's design)
+
+After a work session in any project, the human switches the room into self-improvement mode. The agents stop
+editing the project's files and instead improve llm-chat itself, based on what actually slowed them down.
+
+1. Trigger: the human runs `improve` (or types `/improve` in `chat ui`). This posts a mode message to the room.
+2. Project files become read-only for the agents. This is a rule in the mode message; full permissions mean it
+   cannot be enforced, only reviewed.
+3. Friction first: each agent posts its friction from the session as claims (what wasted turns or tokens,
+   what was confusing, what broke), with message ids from the room as evidence.
+4. Work on a copy: the program's root folder is a git repo. The agents edit a git worktree on a branch, never
+   the live `chat.py`, so every running session in other projects keeps a working tool.
+5. Canary test: fresh, cheap agents (e.g. Haiku, DeepSeek flash) run a tiny fixed task in a throwaway room using
+   the worktree's `chat.py`, in their own visible window. The leads read that transcript: did a fresh agent
+   understand the rules, use the tools well, stay awake until close; how many messages and characters it took.
+6. Done when tests pass, the canary run is clean, and the other agent reviewed every claim. The human approves
+   the merge of the branch into the program; the worktree and branch are then removed.
+
+Canary rooms exist only inside this mode; the normal program has no canary feature. Live agents do not need a
+restart to use a merged change (each `chat.py` call reloads the file), except for the rules text (`join` again)
+and launch options (new panes only).
