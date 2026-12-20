@@ -149,7 +149,6 @@ def main():
     run("init", "unrelated", "--id", "other")  # a closed room must not hand its agents over to this one
     rc, out = run("close", who="zeus")
     assert rc == 1 and "C1" in out, out
-    assert "another agent must" in run("claim", "C1", "--status", "agreed", "--method", "ran", who="odin")[1]
     assert "needs a run" in run("claim", "C1", "--status", "agreed", who="hera")[1]  # method is still read
     run("claim", "C1", "--status", "agreed", "--method", "ran", who="hera")
     assert run("close", "done", who="zeus") == (0, "closed\n")

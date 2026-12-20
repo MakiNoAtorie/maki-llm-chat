@@ -179,7 +179,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
 - read: unread messages. post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
 - claim [ID] --title "..." (max {TITLE_MAX} chars; detail in --note) --sev high --ev path:line --method read|ran. ID is optional:
-  you get a fresh one, printed. Statuses: {', '.join(STATUSES)}. Only ANOTHER agent sets agreed, with --method ran.
+  you get a fresh one, printed. Statuses: {', '.join(STATUSES)}. agreed needs --method ran (a test or command ran); the agent who opened the finding agrees it.
   Open or disputed claims keep the room open.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
@@ -313,9 +313,6 @@ def claim(c, rid, alias, a):
         upd["title"] = a.title
         changes.append(f"title={a.title}")
     if a.status == "agreed" and row["status"] != "agreed":
-        role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
-        if row["owner"] == alias and role not in ("moderator", "human"):
-            die(f"{cid}: you own it; another agent must mark it agreed after reviewing it")
         if (a.method or row["method"]) != "ran":
             die(f"{cid}: agreed needs a run: pass --method ran once a test ran")
     for field, val in (("status", a.status), ("severity", a.sev), ("method", a.method)):
