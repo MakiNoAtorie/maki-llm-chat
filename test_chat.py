@@ -184,7 +184,27 @@ def main():
     test_cursors()
     test_resolution()
     test_discord()
+    test_swarm()
     print("ok")
+
+
+def test_swarm():
+    os.environ["CHAT_DB"] = ENV["CHAT_DB"]
+    import chat, swarm
+    run("init", "sw", "--id", "sw")
+    assert swarm.headless("claude", "do it", "sonnet")[1:] == ["-p", "do it", "--dangerously-skip-permissions", "--model", "sonnet"]
+    assert swarm.headless("opencode", "x", "m")[1:] == ["run", "x", "-m", "m"]
+    # fake runtime: posts like a real worker would, using only the env the launcher sets
+    swarm.headless = lambda rt, prompt, model=None: [sys.executable, CHAT, "post", "--to", "odin", "--kind", "verify", "done: " + prompt]
+    c = chat.connect()
+    p = swarm.run(c, "sw", "odin", "claude", "w1", "count files")
+    assert p.wait(timeout=60) == 0
+    rc, out = run("read", "--room", "sw", who="odin")
+    assert "w1 -> odin [verify]\ndone: Your chat alias is w1" in out, out
+    db = Path(ENV["CHAT_DB"]).parent
+    assert "Task: count files" in (db / "sw-w1.task.md").read_text(encoding="utf-8") and (db / "sw-w1.pid").exists()
+    row = c.execute("select role, runtime, parent from participant where room='sw' and alias='w1'").fetchone()
+    assert tuple(row) == ("helper", "claude", "odin"), tuple(row)
 
 
 def test_discord():
