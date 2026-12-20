@@ -15,6 +15,7 @@ def headless(runtime, prompt, model=None):
 
 def run(c, rid, parent, runtime, alias, task, model=None):
     r = c.execute("select * from room where id=?", (rid,)).fetchone()
+    if not r: chat.die(f"no room {rid}")
     db = chat.db_path()
     chat.ensure(c, rid, alias, "helper", runtime, parent)
     brief = db.parent / f"{rid}-{alias}.task.md"
