@@ -159,7 +159,7 @@ In any project folder: open a terminal, type `llm-chat`. A checkbox list of agen
 ```
 [1] Claude Opus                  (medium)
 [5] Claude Sonnet                (high)
-[1] opencode DeepSeek v4 pro     (max)
+[1] opencode DeepSeek V4.1 Flash (max)
 [ ] Codex gpt-6.3-astra          (medium)
 ```
 
@@ -191,7 +191,8 @@ Pieces:
   - Fallback: agents idle at their own prompt; the human instructs them in their pane, and the room only
     becomes active when a task starts there.
 - Defaults to keep: full permissions, visible panes, subscriptions for Claude and Codex, the paid DeepSeek
-  key for opencode (`deepseek/...`, never the free `opencode/...-free` models).
+  key for opencode (`deepseek/...`, never the free `opencode/...-free` models). Default DeepSeek model:
+  `deepseek/deepseek-flash` (V4.1 Flash 1214), the human's choice over v4 pro.
 
 ## Self-improvement mode (built, the human's design)
 

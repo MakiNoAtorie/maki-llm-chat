@@ -12,7 +12,7 @@ NAMES = {"claude": "odin thor freya loki tyr frigg baldur heimdall njord skadi i
 DEFAULTS = [
     {"label": "Claude Opus", "runtime": "claude", "model": "opus", "effort": "medium", "n": 1},
     {"label": "Claude Sonnet", "runtime": "claude", "model": "sonnet", "effort": "high"},
-    {"label": "opencode DeepSeek v4 pro", "runtime": "opencode", "model": "deepseek/deepseek-v4-pro", "effort": "max", "n": 1},
+    {"label": "opencode DeepSeek V4.1 Flash", "runtime": "opencode", "model": "deepseek/deepseek-flash", "effort": "max", "n": 1},
     {"label": "Codex gpt-6.3-astra", "runtime": "codex", "model": "gpt-6.3-astra", "effort": "medium"},
     {"label": "Moderator: Codex gpt-6-luna", "runtime": "codex", "model": "gpt-6-luna", "effort": "high", "role": "moderator"},
     {"label": "Moderator: Claude Haiku", "runtime": "claude", "model": "haiku", "effort": "high", "role": "moderator"},

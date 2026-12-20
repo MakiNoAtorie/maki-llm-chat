@@ -14,7 +14,7 @@ def test_pick():
     it = items()  # Opus and DeepSeek start ticked
     with contextlib.redirect_stdout(io.StringIO()):
         got = launcher.pick(it, ["down", " ", "up", " ", "up", " ", "\r"])
-    assert [x["label"] for x in got] == ["Claude Sonnet", "opencode DeepSeek v4 pro", "Moderator: Claude Haiku"], got
+    assert [x["label"] for x in got] == ["Claude Sonnet", "opencode DeepSeek V4.1 Flash", "Moderator: Claude Haiku"], got
     with contextlib.redirect_stdout(io.StringIO()):
         assert not launcher.pick(items(), ["\x1b"])
 

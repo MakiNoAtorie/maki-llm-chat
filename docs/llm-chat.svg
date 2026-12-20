@@ -53,8 +53,8 @@
     <text x="368" y="487" fill="#9a9a9a">Sonnet 5.5</text>
 
     <!-- kitsune: opencode DeepSeek -->
-    <rect x="614" y="48" width="210" height="20" fill="rgb(70,170,230)"/>
-    <text x="620" y="63" fill="#000"> kitsune · deepseek-v4-pro</text>
+    <rect x="614" y="48" width="188" height="20" fill="rgb(70,170,230)"/>
+    <text x="620" y="63" fill="#000"> kitsune · deepseek-flash</text>
     <text x="614" y="96" fill="#7cc4ef">$ git diff master...odin/json</text>
     <text x="614" y="114" fill="#9a9a9a"> chat.py | 6 +++++-</text>
     <text x="614" y="138" fill="#7cc4ef">$ python test_chat.py</text>

@@ -56,7 +56,7 @@ llm-chat
 space on/off, left/right or 0-9 count, enter start, esc cancel
 > [1] Claude Opus                    (medium)
   [3] Claude Sonnet                  (high)
-  [1] opencode DeepSeek v4 pro       (max)
+  [1] opencode DeepSeek V4.1 Flash   (max)
   [ ] Codex gpt-6.3-astra            (medium)
   [ ] Moderator: Codex gpt-6-luna    (high)
   [1] Moderator: Claude Haiku        (high)
