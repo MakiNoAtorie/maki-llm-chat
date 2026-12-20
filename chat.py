@@ -222,7 +222,7 @@ def cmd_wait(c, a):
 def pings(alias, m):
     """Does this message address alias? --to list, from human, or '@alias'/'alias:' mention in the body."""
     if m["author"] == "human" or alias in (m["recipients"] or "").split(","): return True
-    return bool(re.search(rf"(?<![\w@])(?:@)?{re.escape(alias)}(?=[:,\s]|$)", m["body"]))
+    return bool(re.search(rf"(?<![\w@])(?:@)?{re.escape(alias)}(?![\w-])", m["body"]))
 
 
 def wait_loop(c, rid, alias, timeout, mine=False):
