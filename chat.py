@@ -692,17 +692,23 @@ def cmd_spawn(c, a):
 
 
 def window_cmd(db, rid, agents, mod=None, ask=False, me="human"):
-    """wt command for a room: agents side by side on top, chat pane below, moderator beside the chat pane.
+    """wt command for a room: agents on top in rows of at most 5, chat pane below, moderator beside the chat pane.
     The window is named after the room so spawn can add panes to it later."""
     ap = lambda x: agent_pane(db, rid, x["alias"], x["runtime"], x.get("model"), x.get("effort"), ask, x.get("role", "lead"))
+    split = lambda d, k, x: [";", "split-pane", d, "-s", f"{k / (k + 1):.3f}", *ap(x)]  # new pane takes k/(k+1): equal parts
     cmd = ["wt", "-w", rid, "new-tab", *ap(agents[0]),
            ";", "split-pane", "-H", "-s", "0.3", *pane(db, rid, me, f"python {q(HERE)} ui")]
     if mod: cmd += [";", "split-pane", "-V", "-s", "0.45", *ap(mod)]
-    # focus by pane id: move-focus needs pane positions, which wt has not laid out yet inside one command
+    n = len(agents); rows = -(-n // 5)
+    sizes = [n // rows + (r < n % rows) for r in range(rows)]
+    starts = [sum(sizes[:r]) for r in range(rows)]
+    # focus by pane id (ids count up from 0 in creation order): move-focus needs positions wt has not laid out yet
     cmd += [";", "focus-pane", "-t", "0"]
-    n = len(agents)
-    for i, x in enumerate(agents[1:], 1):  # each split keeps 1/(n-i+1) of the focused pane: equal widths
-        cmd += [";", "split-pane", "-V", "-s", f"{(n - i) / (n - i + 1):.3f}", *ap(x)]
+    for r in range(1, rows): cmd += split("-H", rows - r, agents[starts[r]])
+    ids = [0, *range(2 + bool(mod), 1 + bool(mod) + rows)]
+    for r in range(rows):
+        if rows > 1: cmd += [";", "focus-pane", "-t", str(ids[r])]
+        for j in range(1, sizes[r]): cmd += split("-V", sizes[r] - j, agents[starts[r] + j])
     return cmd
 
 

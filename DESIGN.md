@@ -157,13 +157,14 @@ The room topic tells them to wait for the human's instructions.
 In any project folder: open a terminal, type `llm-chat`. A checkbox list of agents appears, for example:
 
 ```
-[x] Claude Opus                  (medium)
-[ ] Claude Sonnet                (high)
-[x] opencode DeepSeek v4 pro     (max)
+[1] Claude Opus                  (medium)
+[5] Claude Sonnet                (high)
+[1] opencode DeepSeek v4 pro     (max)
 [ ] Codex gpt-6.3-astra          (medium)
 ```
 
-Tick with space, confirm with enter. One pane opens per ticked agent, in that folder, plus the chat pane.
+Space ticks or unticks; left/right or a digit sets how many of that agent (up to 9, one moderator); enter confirms.
+One pane opens per agent, in that folder, plus the chat pane.
 The agents join and then wait for the human's instructions: no topic or task is given at launch.
 
 Pieces:
@@ -171,7 +172,8 @@ Pieces:
   already per folder (`.llmchat/`), so each project keeps its own rooms.
 - Picker: stdlib only. Windows Python has no curses, so a small `msvcrt` + ANSI loop (arrows, space, enter).
   Choices come from a small config file (runtime, model, effort per entry); the last selection is remembered.
-- N panes: generalize `up` from exactly 2 agents to a grid of N, chat pane at the bottom.
+- N panes (built): `window_cmd` lays agents out in rows of at most 5, chat and moderator below. Panes are
+  addressed with `focus-pane -t ID` (ids count up in creation order); `move-focus` runs before wt lays out panes.
 - Idle agents (the open problem): an agent that ends its turn cannot be woken by a chat message, and looping
   `wait` costs one turn per timeout. Check per runtime:
   - Claude Code: run `wait` in the background with no timeout; the agent is notified when it returns and

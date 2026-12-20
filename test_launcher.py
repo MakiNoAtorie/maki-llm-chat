@@ -19,6 +19,20 @@ def test_pick():
         assert not launcher.pick(items(), ["\x1b"])
 
 
+def test_count():
+    with contextlib.redirect_stdout(io.StringIO()):
+        got = launcher.pick(items(), ["right", "right", "down", "down", "-", "up", "up", "7", "\r"])
+    assert [x["label"] for x in got] == ["Claude Opus"] * 7, got
+    with contextlib.redirect_stdout(io.StringIO()):  # at most one moderator
+        assert len(launcher.pick(items(), ["up", "5", "\r"])) == 3
+    out, d = io.StringIO(), tempfile.mkdtemp()
+    with contextlib.redirect_stdout(out):
+        launcher.launch(got + [dict(launcher.DEFAULTS[-1])], d, dry_run=True)
+    cmd = out.getvalue()  # 7 agents in rows of 4 and 3; pane ids: 0 odin, 1 chat, 2 moderator, 3 loki (row 2)
+    assert cmd.count("split-pane -H") == 2 and "-s 0.750" in cmd, cmd
+    assert cmd.index(": freya") < cmd.index("focus-pane -t 3") < cmd.index(": athena"), cmd
+
+
 def test_command():
     chosen = [x for x in items() if x["runtime"] != "codex"]
     out, d = io.StringIO(), tempfile.mkdtemp()

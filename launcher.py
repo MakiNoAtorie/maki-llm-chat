@@ -8,9 +8,9 @@ import chat
 CONFIG = Path(__file__).resolve().with_name("agents.json")
 NAMES = ["odin", "hera", "thor", "freya", "loki", "athena", "apollo", "tyr", "frigg", "ares"]
 DEFAULTS = [
-    {"label": "Claude Opus", "runtime": "claude", "model": "opus", "effort": "medium", "on": True},
+    {"label": "Claude Opus", "runtime": "claude", "model": "opus", "effort": "medium", "n": 1},
     {"label": "Claude Sonnet", "runtime": "claude", "model": "sonnet", "effort": "high"},
-    {"label": "opencode DeepSeek v4 pro", "runtime": "opencode", "model": "deepseek/deepseek-v4-pro", "effort": "max", "on": True},
+    {"label": "opencode DeepSeek v4 pro", "runtime": "opencode", "model": "deepseek/deepseek-v4-pro", "effort": "max", "n": 1},
     {"label": "Codex gpt-6.3-astra", "runtime": "codex", "model": "gpt-6.3-astra", "effort": "medium"},
     {"label": "Moderator: Claude Haiku", "runtime": "claude", "model": "haiku", "effort": "high", "role": "moderator"},
 ]
@@ -19,14 +19,20 @@ TOPIC = "Wait for the human's instructions"
 
 def load():
     if not CONFIG.exists(): CONFIG.write_text(json.dumps(DEFAULTS, indent=2))
-    return json.loads(CONFIG.read_text())
+    items = json.loads(CONFIG.read_text())
+    for x in items: x.setdefault("n", int(bool(x.pop("on", False))))  # agents.json from before the counter
+    return items
 
 
 def step(items, cur, key):
     """Apply one key to the picker: returns (cursor, done). done is True (confirm), None (cancel) or False."""
+    it = items[cur]; top = 1 if it.get("role") == "moderator" else 9
     if key == "up": return (cur - 1) % len(items), False
     if key == "down": return (cur + 1) % len(items), False
-    if key == " ": items[cur]["on"] = not items[cur].get("on"); return cur, False
+    if key == " ": it["n"] = 0 if it.get("n") else 1
+    if key in ("right", "+"): it["n"] = min(top, it.get("n", 0) + 1)
+    if key in ("left", "-"): it["n"] = max(0, it.get("n", 0) - 1)
+    if key.isdigit(): it["n"] = min(top, int(key))
     if key == "\r": return cur, True
     if key in ("\x1b", "q", "\x03"): return cur, None
     return cur, False
@@ -36,22 +42,23 @@ def keys_live():
     import msvcrt
     while True:
         k = msvcrt.getwch()
-        if k in ("\x00", "\xe0"): k = {"H": "up", "P": "down"}.get(msvcrt.getwch(), "")
+        if k in ("\x00", "\xe0"): k = {"H": "up", "P": "down", "K": "left", "M": "right"}.get(msvcrt.getwch(), "")
         yield k
 
 
 def pick(items, keys=None):
     os.system("")  # turns on ANSI escapes in the Windows console
     cur, done, first = 0, False, True
+    print("space on/off, left/right or 0-9 count, enter start, esc cancel")
     for k in [None, *(keys or [])] if keys is not None else keys_with_first():
         if k is not None: cur, done = step(items, cur, k)
         if done is not False: break
         if not first: print(f"\x1b[{len(items)}A", end="")
         first = False
         for i, it in enumerate(items):
-            line = f"{'>' if i == cur else ' '} [{'x' if it.get('on') else ' '}] {it['label']:<30} ({it.get('effort') or '-'})"
+            line = f"{'>' if i == cur else ' '} [{it.get('n') or ' '}] {it['label']:<30} ({it.get('effort') or '-'})"
             print(("\x1b[7m" + line + "\x1b[0m") if i == cur else line, end="\x1b[K\n", flush=True)
-    return done and [it for it in items if it.get("on")]
+    return done and [dict(it) for it in items for _ in range(it.get("n", 0))]
 
 
 def keys_with_first():
@@ -75,7 +82,7 @@ def launch(chosen, folder=".", deadline="8h", ask=False, dry_run=False):
     # wt -w names a window globally: the folder name keeps two projects' rooms apart
     rid = chat.create_room(c, TOPIC, chat.duration(deadline), re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-")[:24] or "chat")
     chat.ensure(c, rid, "human", "human")
-    names = iter(NAMES)
+    names = iter(NAMES + [f"agent{i}" for i in range(len(NAMES) + 1, 100)])
     for x in chosen:
         x["alias"] = "zeus" if x.get("role") == "moderator" else next(names)
         chat.ensure(c, rid, x["alias"], x.get("role", "lead"), x["runtime"])
