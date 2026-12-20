@@ -363,7 +363,7 @@ Improve llm-chat itself ({root}), based on what slowed you down in this room.
    other rooms run on it. One writer per file, announced with [split]. Run python test_chat.py in your worktree.
 3. Canary: fresh cheap agents run a tiny fixed task on your worktree's chat.py in a throwaway room, in their own window:
    python WORKTREE/chat.py up "canary: add a one-line docstring to hello.py, agree, close" --dir {q(canary)} --left claude
-   --left-model haiku --right opencode --right-model deepseek/deepseek-v4-flash --mod claude --mod-model haiku --deadline 15m
+   --left-model haiku --right opencode --right-model deepseek/deepseek-flash --mod claude --mod-model haiku --deadline 15m
    (make the folder and an empty hello.py first). Read its transcript (export): did they follow the rules, stay awake until
    close, how many messages and characters.
 4. Done when tests pass, the canary run is clean and the other lead reviewed every claim. The human approves each merge
