@@ -15,7 +15,7 @@ DEFAULTS = [
     {"label": "opencode DeepSeek V4.1 Flash", "runtime": "opencode", "model": "deepseek/deepseek-flash", "effort": "max", "n": 1},
     {"label": "Codex gpt-6.3-astra", "runtime": "codex", "model": "gpt-6.3-astra", "effort": "medium"},
     {"label": "Moderator: Codex gpt-6-luna", "runtime": "codex", "model": "gpt-6-luna", "effort": "high", "role": "moderator"},
-    {"label": "Moderator: Claude Haiku", "runtime": "claude", "model": "haiku", "effort": "high", "role": "moderator"},
+    {"label": "Moderator: Claude Haiku", "runtime": "claude", "model": "haiku", "effort": "high", "role": "moderator", "n": 1},
 ]
 TOPIC = "Wait for the human's instructions"
 

@@ -11,10 +11,10 @@ def items():
 
 
 def test_pick():
-    it = items()  # Opus and DeepSeek start ticked
+    it = items()  # Opus, DeepSeek and the Haiku moderator start ticked
     with contextlib.redirect_stdout(io.StringIO()):
         got = launcher.pick(it, ["down", " ", "up", " ", "up", " ", "\r"])
-    assert [x["label"] for x in got] == ["Claude Sonnet", "opencode DeepSeek V4.1 Flash", "Moderator: Claude Haiku"], got
+    assert [x["label"] for x in got] == ["Claude Sonnet", "opencode DeepSeek V4.1 Flash"], got
     with contextlib.redirect_stdout(io.StringIO()):
         assert not launcher.pick(items(), ["\x1b"])
 
@@ -22,13 +22,13 @@ def test_pick():
 def test_count():
     with contextlib.redirect_stdout(io.StringIO()):
         got = launcher.pick(items(), ["right", "right", "down", "down", "-", "up", "up", "7", "²", "", "\r"])
-    assert [x["label"] for x in got] == ["Claude Opus"] * 7, got
+    assert [x["label"] for x in got] == ["Claude Opus"] * 7 + ["Moderator: Claude Haiku"], got
     with contextlib.redirect_stdout(io.StringIO()):  # at most one moderator: ticking Luna unticks Haiku
         mods = launcher.pick(items(), ["up", "5", "up", " ", "\r"])
     assert [x["label"] for x in mods][-1] == "Moderator: Codex gpt-6-luna" and len(mods) == 3, mods
     out, d = io.StringIO(), tempfile.mkdtemp()
     with contextlib.redirect_stdout(out):
-        launcher.launch(got + [dict(launcher.DEFAULTS[-1])], d, dry_run=True)
+        launcher.launch(got, d, dry_run=True)
     cmd = out.getvalue()  # 7 agents in rows of 4 and 3; pane ids: 0 odin, 1 chat, 2 moderator, 3 tyr (row 2)
     assert cmd.count("split-pane -H") == 2 and "-s 0.750" in cmd, cmd
     assert cmd.index(": loki") < cmd.index("focus-pane -t 3") < cmd.index(": frigg"), cmd
