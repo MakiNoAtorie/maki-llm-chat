@@ -214,6 +214,10 @@ def cmd_post(c, a):
     body = (a.text if a.text is not None else sys.stdin.read()).strip()
     if not body: die("empty message")
     with tx(c):
+        if a.kind == "split" and alias != "human" and not re.search(r"\brelease", body, re.I):
+            for who, files in held_files(c, r["id"]).items():
+                clash = sorted({f for f in FILE.findall(body)} & set(files))
+                if who != alias and clash: die(f"{', '.join(clash)} already held by {who}: ask them to release it, or pick another file")
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
         mid = post(c, r["id"], alias, body, a.kind, to, a.re)
     print(mid)
@@ -314,6 +318,14 @@ def claim(c, rid, alias, a):
     return post(c, rid, alias, body, "claim", claim=a.id)
 
 
+def held_files(c, rid):
+    """Files each author holds: their latest [split] message; 'release' clears."""
+    held = {}
+    for m in c.execute("select author, body from message where room=? and kind='split' and author!='human' order by id", (rid,)):
+        held[m["author"]] = [] if re.search(r"\brelease", m["body"], re.I) else FILE.findall(m["body"])
+    return held
+
+
 def status_text(c, rid):
     r = c.execute("select * from room where id=?", (rid,)).fetchone()
     left = ""
@@ -327,9 +339,7 @@ def status_text(c, rid):
         owes = any(p["alias"] in (m["recipients"] or "").split(",")
                    for m in c.execute("select recipients from message where room=? and id>?", (rid, last)))
         out.append(f"  {p['alias']} {p['role']} unread {n}{' OWES REPLY' if owes else ''}")
-    held = {}
-    for m in c.execute("select author, body from message where room=? and kind='split' and author!='human' order by id", (rid,)):
-        held[m["author"]] = [] if re.search(r"\brelease", m["body"], re.I) else FILE.findall(m["body"])
+    held = held_files(c, rid)
     if any(held.values()):
         out.append("held files: " + "; ".join(f"{a} {', '.join(dict.fromkeys(f))}" for a, f in held.items() if f))
     out.append("claims:")

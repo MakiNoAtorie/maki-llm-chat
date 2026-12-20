@@ -270,7 +270,12 @@ def test_mine():
     run("post", "I edit chat.py and docs/DESIGN.md, e.g. tests", "--kind", "split", "--room", "mine", who="x")
     out = run("status", "--room", "mine", who="me")[1]
     assert "held files: x chat.py, docs/DESIGN.md\n" in out, out
+    rc, out = run("post", "I take chat.py", "--kind", "split", "--room", "mine", who="y")
+    assert rc != 0 and "held by x" in out, (rc, out)  # one writer per file
+    assert run("post", "I take other.py", "--kind", "split", "--room", "mine", who="y")[0] == 0
     run("post", "release all", "--kind", "split", "--room", "mine", who="x")
+    assert run("post", "I take chat.py", "--kind", "split", "--room", "mine", who="y")[0] == 0  # free after release
+    run("post", "release all", "--kind", "split", "--room", "mine", who="y")
     assert "held files" not in run("status", "--room", "mine", who="me")[1]
 
     # guard allows the stop while a background wait is alive, blocks again once it ends
