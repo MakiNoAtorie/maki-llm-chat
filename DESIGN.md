@@ -203,17 +203,17 @@ Two Opus/DeepSeek leads and a Haiku moderator, about 45 minutes. Found by a revi
 and the agents' session logs. Fixed items are marked.
 
 1. Deadlock, 7 min, all three idle: `wait --mine` skipped messages that named the agent only in the text.
-   Fixed (C13): word mentions now wake. Still open: `--mine` should also wake on any moderator message.
+   Fixed (C13): word mentions now wake. Fixed: `--mine` also wakes on any moderator message.
 2. Idle, about 11 min in two stretches: work was settled and everyone waited until someone outside posted.
    Fixed in the moderator duties: on a `wait` timeout with everything settled, post the next step or close.
 3. Moderator noise: about 30 of 125 messages; several challenged work that was already done.
    Fixed in the moderator duties: check `git log` and `status` before challenging.
 4. Shared working copy: agents ran tests against another agent's half-finished `chat.py` and saw a false crash.
-   Open: edit a copy and move it into place, or one git worktree per writer.
-5. Stop-hook guard cannot tell a background `wait` from a stalled agent (C16). Open: exempt an agent with a live
-   background `wait`.
-6. File ownership is asked for repeatedly ("which file are you editing?"). Open: show held files from `[split]`
-   messages in `status`.
+   Fixed: one git worktree per writer, merged when green (the next-1 rule).
+5. Stop-hook guard cannot tell a background `wait` from a stalled agent (C16). Fixed: `wait` touches
+   `.llmchat/ROOM-ALIAS.waiting` every 0.5 s; `guard` allows the stop while it is under 10 s old. `--timeout 0` waits forever.
+6. File ownership is asked for repeatedly ("which file are you editing?"). Fixed: `status` shows held files from each
+   author's latest `[split]`; a `[split]` saying "release" clears them.
 7. Small slips (git usage, an unknown-room crash fixed as C11). No PowerShell quoting or encoding failures.
 
 Keep: claims with review by the other agent, `post --wait`, the guard's unread nudges, small green commits.
