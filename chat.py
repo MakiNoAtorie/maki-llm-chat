@@ -495,6 +495,15 @@ def cmd_discord(c, a):
         time.sleep(a.every)
 
 
+def cmd_statusline():
+    try:
+        model = json.load(sys.stdin).get("model", {}).get("display_name", "")
+    except Exception:
+        model = ""
+    rgb = os.environ.get("CHAT_COLOR", "200;200;200")
+    print(f"\x1b[48;2;{rgb}m\x1b[38;2;0;0;0m {os.environ.get('CHAT_AS', '?')} \x1b[0m {model}")
+
+
 def cmd_guard(c, a):
     alias = os.environ.get("CHAT_AS")
     if not alias or not db_path().exists(): return
@@ -584,11 +593,32 @@ def launch_line(runtime, alias, settings, model=None, effort=None, ask=False, ro
     return env + "opencode" + ("" if ask else " --auto") + (f" -m {q(model)}" if model else "") + f" --prompt {prompt}"
 
 
-def pane(db, rid, alias, line):
-    """Write the pane's launcher (env, pid file, command) and return its wt arguments."""
+# Claude orange, GPT white, DeepSeek sky blue; within a family the paler colour is the smaller model
+COLORS = {"haiku": (245, 205, 170), "sonnet": (240, 150, 80), "opus": (225, 95, 10),
+          "luna": (150, 150, 150), "sol": (205, 205, 205), "astra": (255, 255, 255), "deepseek": (70, 170, 230)}
+
+
+def color(runtime, model=None):
+    m = (model or "").lower()
+    return next((v for k, v in COLORS.items() if k in m),
+                {"claude": COLORS["sonnet"], "codex": COLORS["sol"]}.get(runtime, COLORS["deepseek"]))
+
+
+def label(alias, runtime, model=None):
+    """PowerShell lines: tint the pane background (OSC 11), print a name banner, export the colour for the status line."""
+    r, g, b = color(runtime, model)
+    bg = "/".join(f"{int(12 + v * 0.14):02x}" for v in (r, g, b))
+    tag = f" {alias} · {(model or runtime).split('/')[-1]} "
+    return (f"$e=[char]27; Write-Host -NoNewline \"$e]11;rgb:{bg}$([char]7)\"; $env:CHAT_COLOR='{r};{g};{b}'\n"
+            f"Write-Host \"$e[48;2;{r};{g};{b}m$e[38;2;0;0;0m{tag}$e[0m\"\n")
+
+
+def pane(db, rid, alias, line, runtime=None, model=None):
+    """Write the pane's launcher (env, pid file, colour label, command) and return its wt arguments."""
     p = db.parent / f"{rid}-{alias}.ps1"
     p.write_text(f"$env:CHAT_DB={q(db)}; $env:CHAT_ROOM={q(rid)}; $env:CHAT_AS={q(alias)}\n"
-                 f"$PID | Set-Content {q(db.parent / f'{rid}-{alias}.pid')}\n{line}\n",
+                 + (label(alias, runtime, model) if runtime else "")
+                 + f"$PID | Set-Content {q(db.parent / f'{rid}-{alias}.pid')}\n{line}\n",
                  encoding="utf-8-sig")  # BOM: PowerShell 5.1 reads BOM-less files as ANSI
     return ["-d", str(db.parent.parent), "--title", f"{rid}: {alias}", "--suppressApplicationTitle",
             "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", str(p)]
@@ -622,7 +652,7 @@ def agent_pane(db, rid, alias, runtime, model=None, effort=None, ask=False, role
     if not ask: trust_folder(db.parent.parent, runtime)
     o = dict(runtime=runtime, model=model, effort=effort, ask=ask, role=role, session=str(uuid.uuid4()))
     (db.parent / f"{rid}-{alias}.json").write_text(json.dumps(o))
-    return pane(db, rid, alias, launch_line(settings=claude_settings(db), alias=alias, **o))
+    return pane(db, rid, alias, launch_line(settings=claude_settings(db), alias=alias, **o), runtime, model)
 
 
 def cmd_restart(c, a):
@@ -633,7 +663,7 @@ def cmd_restart(c, a):
     o = json.loads(f.read_text())
     # only Claude resumes its own session; other runtimes start fresh and rejoin
     line = launch_line(settings=claude_settings(db), alias=alias, resume=o["runtime"] == "claude", **o)
-    cmd = ["wt", "-w", rid, "split-pane", *pane(db, rid, alias, line)]
+    cmd = ["wt", "-w", rid, "split-pane", *pane(db, rid, alias, line, o["runtime"], o.get("model"))]
     if a.dry_run: return print(subprocess.list2cmdline(cmd))
     msg = kill(db, rid, alias) + f"; restarted {alias}"
     with tx(c):
@@ -644,7 +674,8 @@ def cmd_restart(c, a):
 
 def claude_settings(db):
     f = db.parent / "claude-settings.json"
-    f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [guard_hook()]}]}}, indent=2))
+    f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [guard_hook()]}]},
+                             "statusLine": {"type": "command", "command": f'python "{HERE.as_posix()}" statusline'}}, indent=2))
     return f
 
 
@@ -763,6 +794,7 @@ def main(argv=None):
     add("export")
     add("ui")
     add("guard")
+    add("statusline", help="Claude status line: the pane's name in its model colour")
     p = add("hooks"); p.add_argument("--install-codex", action="store_true")
     p = add("discord"); p.add_argument("--every", type=float, default=5); p.add_argument("--once", action="store_true")
     p = add("spawn"); p.add_argument("runtime", choices=RUNTIMES); p.add_argument("name")
@@ -793,6 +825,7 @@ def main(argv=None):
             return cmd_guard(None, a)
         except Exception:
             return  # a broken guard must never trap an agent
+    if a.cmd == "statusline": return cmd_statusline()
     c = None if a.cmd in ("up", "hooks") else connect()
     return globals()["cmd_" + a.cmd](c, a)
 

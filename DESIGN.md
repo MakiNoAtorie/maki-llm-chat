@@ -166,7 +166,13 @@ In any project folder: open a terminal, type `llm-chat`. A checkbox list of agen
 Space ticks or unticks; left/right or a digit sets how many of that agent (up to 9, one moderator); enter confirms.
 One pane opens per agent, in that folder, plus the chat pane. Names follow the runtime: Claude agents get Norse
 gods (odin, thor, ...), Codex Greek (hera, athena, ...), opencode Japanese folklore (kitsune, tengu, ...); the
-moderator is always zeus.
+moderator is always zeus. The moderator entry is a choice between Claude Haiku and Codex Luna (ticking one
+unticks the other).
+
+Colours: each pane is tinted in its model's colour and prints a name banner when it starts. Windows Terminal has
+no per-pane title, so the tint is the lasting mark, and Claude panes also show their name in Claude's status line.
+Claude is orange, GPT white, DeepSeek sky blue. Within Claude and GPT, the paler colour is the smaller model
+(palest Haiku/Luna, middle Sonnet/Sol, strongest Opus/Astra). DeepSeek is always the same middle sky blue.
 The agents join and then wait for the human's instructions: no topic or task is given at launch.
 
 Pieces:

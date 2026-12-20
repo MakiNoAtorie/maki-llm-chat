@@ -189,6 +189,12 @@ def main():
     assert "move-focus" not in out and out.index("focus-pane -t 0") < out.index("modded: hera"), out
     ps1 = (home / ".llmchat" / "modded-zeus.ps1").read_text(encoding="utf-8-sig")
     assert "--model 'haiku'" in ps1 and "join --as zeus --role moderator" in ps1, ps1
+    # colour label: pale orange for Haiku tints the pane (OSC 11) and names it; the Claude status line shows it
+    assert "]11;rgb:2e/28/23" in ps1 and "245;205;170" in ps1 and " zeus · haiku " in ps1, ps1
+    rc, out = run("statusline", stdin='{"model": {"display_name": "Haiku"}}', CHAT_AS="zeus", CHAT_COLOR="245;205;170")
+    assert out.strip() == "\x1b[48;2;245;205;170m\x1b[38;2;0;0;0m zeus \x1b[0m Haiku", repr(out)
+    settings = json.loads((home / ".llmchat" / "claude-settings.json").read_text())
+    assert settings["statusLine"]["command"].endswith(" statusline"), settings
     mdb = dict(CHAT_DB=sdb["CHAT_DB"], CHAT_ROOM="modded")
     assert "MODERATOR duties" in run("join", "--role", "moderator", who="zeus", **mdb)[1]
     assert "MODERATOR duties" not in run("join", who="odin", **mdb)[1]

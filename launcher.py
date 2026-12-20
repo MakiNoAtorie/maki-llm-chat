@@ -14,6 +14,7 @@ DEFAULTS = [
     {"label": "Claude Sonnet", "runtime": "claude", "model": "sonnet", "effort": "high"},
     {"label": "opencode DeepSeek v4 pro", "runtime": "opencode", "model": "deepseek/deepseek-v4-pro", "effort": "max", "n": 1},
     {"label": "Codex gpt-6.3-astra", "runtime": "codex", "model": "gpt-6.3-astra", "effort": "medium"},
+    {"label": "Moderator: Codex gpt-6-luna", "runtime": "codex", "model": "gpt-6-luna", "effort": "high", "role": "moderator"},
     {"label": "Moderator: Claude Haiku", "runtime": "claude", "model": "haiku", "effort": "high", "role": "moderator"},
 ]
 TOPIC = "Wait for the human's instructions"
@@ -23,6 +24,8 @@ def load():
     if not CONFIG.exists(): CONFIG.write_text(json.dumps(DEFAULTS, indent=2))
     items = json.loads(CONFIG.read_text())
     for x in items: x.setdefault("n", int(bool(x.pop("on", False))))  # agents.json from before the counter
+    have = {x["label"] for x in items}
+    items[-1:-1] = [dict(d, n=0) for d in DEFAULTS if d["label"] not in have]  # entries added since it was saved
     return items
 
 
@@ -35,6 +38,9 @@ def step(items, cur, key):
     if key in ("right", "+"): it["n"] = min(top, it.get("n", 0) + 1)
     if key in ("left", "-"): it["n"] = max(0, it.get("n", 0) - 1)
     if key in set("0123456789"): it["n"] = min(top, int(key))  # str.isdigit also passes "²", which int() rejects
+    if it.get("role") == "moderator" and it.get("n"):
+        for x in items:
+            if x is not it and x.get("role") == "moderator": x["n"] = 0
     if key == "\r": return cur, True
     if key in ("\x1b", "q", "\x03"): return cur, None
     return cur, False

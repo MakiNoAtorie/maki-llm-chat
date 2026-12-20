@@ -23,8 +23,9 @@ def test_count():
     with contextlib.redirect_stdout(io.StringIO()):
         got = launcher.pick(items(), ["right", "right", "down", "down", "-", "up", "up", "7", "²", "", "\r"])
     assert [x["label"] for x in got] == ["Claude Opus"] * 7, got
-    with contextlib.redirect_stdout(io.StringIO()):  # at most one moderator
-        assert len(launcher.pick(items(), ["up", "5", "\r"])) == 3
+    with contextlib.redirect_stdout(io.StringIO()):  # at most one moderator: ticking Luna unticks Haiku
+        mods = launcher.pick(items(), ["up", "5", "up", " ", "\r"])
+    assert [x["label"] for x in mods][-1] == "Moderator: Codex gpt-6-luna" and len(mods) == 3, mods
     out, d = io.StringIO(), tempfile.mkdtemp()
     with contextlib.redirect_stdout(out):
         launcher.launch(got + [dict(launcher.DEFAULTS[-1])], d, dry_run=True)
