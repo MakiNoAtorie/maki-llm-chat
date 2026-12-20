@@ -136,7 +136,13 @@ Inbound rows are not echoed back out. Network errors keep the cursor and retry n
   that forwards results only when swarms really nest.
 - A custom TUI hosting the agent processes, if Windows Terminal panes fall short.
 
-## Launcher (future, the human's target UX)
+## Launcher (built: launcher.py)
+
+`python launcher.py --install` writes `llm-chat.cmd` into `%LOCALAPPDATA%\Microsoft\WindowsApps` (on PATH).
+The picker reads `agents.json` next to launcher.py (written from defaults on first run, ticks saved on enter);
+an entry with `"role": "moderator"` becomes zeus beside the chat pane. Agents get one row of equal panes.
+The room topic tells them to wait for the human's instructions.
+
 
 In any project folder: open a terminal, type `llm-chat`. A checkbox list of agents appears, for example:
 
