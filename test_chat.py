@@ -216,6 +216,7 @@ def test_discord():
     assert not sent, sent  # inbound is not echoed back
     rc, out = run("read", "--room", "disc", who="odin")
     assert "human -> odin [note]\nship it" in out, out
+    assert c.execute("select role from participant where room='disc' and alias='human'").fetchone()[0] == "human"
     run("post", "y" * 3000, "--room", "disc", who="odin")
     db.sync(c, "disc", cfg)
     assert len(sent) == 1 and len(sent[0][1]["content"]) == 2000, sent

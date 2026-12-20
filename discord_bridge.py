@@ -47,6 +47,7 @@ def sync(c, rid, cfg):
                     continue
                 to = re.match(r"@([\w,-]+)\s+(.+)", text, re.S)
                 with chat.tx(c):
+                    chat.ensure(c, rid, "human", "human")
                     mine.add(chat.post(c, rid, "human", to[2] if to else text, to=to[1] if to else None))
         st["after"] = got[-1]["id"] if got else st.get("after", "0")
         sf.write_text(json.dumps(st))
