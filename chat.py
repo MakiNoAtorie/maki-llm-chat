@@ -211,7 +211,9 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   human or a moderator. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
 - Spare time: challenge agreed claims.
-- brief NAME --claims C1,C2: helper prompt. run claude|codex|opencode NAME --task T: headless worker,
+- Your own subagents (Agent/Task tool, Codex sub-agents) cannot see the room. Before you start one, run
+  brief NAME --task "T" (or --claims C1,C2 for a read-only check) and put its output at the top of the subagent's
+  prompt: it then posts in the room as NAME. Give each subagent its own name. run claude|codex|opencode NAME --task T: headless worker,
   posts its result to you. spawn|kill claude|codex|opencode NAME, restart NAME: only when the human asks.
 - status: claims, unread, owed replies (status --blocking: only claims that keep the room open). Only a moderator or the human can close the room.
 - [image: PATH] in a message is a picture from the human: open PATH to see it.
@@ -487,6 +489,12 @@ def cmd_brief(c, a):
         if not cl: die(f"no claim {cid}")
         ev = ", ".join(json.loads(cl["evidence"]))
         lines.append(f"- {cl['id']}: {cl['title']}{' (evidence: ' + ev + ')' if ev else ''}")
+    if not lines: return print(f"""You are "{a.name}", a subagent of {parent} in chat room "{r['id']}": {r['topic']}
+Your task: {a.task or 'the one ' + parent + ' gives below.'}
+Edit only the files {parent} assigned to you. Never push, never close the room, never run wait.
+The room sees nothing unless you post. Post when you start, on a blocker, and your result (at most 150 words):
+  {CMD} post --as {a.name} --room {r['id']} --to {parent} "text"
+Then return the same result as your final answer.""")
     print(f"""You are "{a.name}", a read-only helper for {parent} in chat room "{r['id']}": {r['topic']}
 Rules: read only. Do not edit, build, test or change git state. Read only the lines you need (rg, Grep, Read).
 {a.task or 'Check these claims.'}
@@ -658,6 +666,25 @@ def cmd_guard(c, a):
               f"closed or the deadline passes.")
     reason += " If a background wait just returned, read its output first: it already marked those messages read."
     print(json.dumps({"decision": "block", "reason": reason}))
+
+
+def cmd_substop(c, a):
+    """SubagentStop hook: a Claude subagent's final answer goes to the room, unless it just posted it itself."""
+    ev = json.loads(sys.stdin.read() or "{}")
+    alias, rid, text = os.environ.get("CHAT_AS"), os.environ.get("CHAT_ROOM"), (ev.get("last_assistant_message") or "").strip()
+    if not (alias and rid and text and db_path().exists()): return
+    c = connect()
+    r = c.execute("select status from room where id=?", (rid,)).fetchone()
+    if not r or r["status"] == "closed": return
+    try: head = Path(ev["agent_transcript_path"]).read_text(encoding="utf-8", errors="replace")[:20000]
+    except (KeyError, TypeError, OSError): head = ""
+    m = re.search(r'You are \\?"([A-Za-z0-9][\w-]{0,39})\\?", a (?:subagent|read-only helper) of', head)  # set by brief
+    sub = m[1] if m else f"{alias}-sub"[:40]
+    last = c.execute("select ts from message where room=? and author=? order by id desc limit 1", (rid, sub)).fetchone()
+    if last and now() - datetime.fromisoformat(last[0]) < timedelta(seconds=90): return
+    with tx(c):
+        ensure(c, rid, sub, "helper", parent=alias)
+        post(c, rid, sub, text if len(text) <= 1500 else text[:1500] + " [...]")  # no --to: a ping would trap the lead's Stop guard
 
 
 def guard_hook(): return {"type": "command", "command": f'python "{HERE.as_posix()}" guard', "timeout": 30}
@@ -850,7 +877,8 @@ def cmd_restart(c, a):
 
 def claude_settings(db):
     f = db.parent / "claude-settings.json"
-    f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [guard_hook()]}]},
+    f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [guard_hook()]}],
+                                       "SubagentStop": [{"hooks": [{"type": "command", "command": f'python "{HERE.as_posix()}" substop', "timeout": 30}]}]},
                              "statusLine": {"type": "command", "command": f'python "{HERE.as_posix()}" statusline'}}, indent=2))
     return f
 
@@ -1027,6 +1055,7 @@ def main(argv=None):
     p = add("ui"); p.add_argument("--feed", action="store_true", help="messages only; the input pane types")
     add("send", help="post one line from stdin as the human: '@name text', /status, /close, /improve")
     add("guard")
+    add("substop", help="Claude SubagentStop hook: posts a subagent's final answer to the room")
     add("statusline", help="Claude status line: the pane's name in its model colour")
     p = add("hooks"); p.add_argument("--install-codex", action="store_true")
     p = add("watch", help="room timer: pings the moderator after QUIET quiet seconds, then the human")
@@ -1056,9 +1085,9 @@ def main(argv=None):
     except SystemExit as e:
         sys.exit(64 if e.code == 2 else e.code)  # 2 means "wait timed out", keep usage errors apart
 
-    if a.cmd == "guard":
+    if a.cmd in ("guard", "substop"):
         try:
-            return cmd_guard(None, a)
+            return globals()["cmd_" + a.cmd](None, a)
         except Exception:
             return  # a broken guard must never trap an agent
     if a.cmd == "statusline": return cmd_statusline()

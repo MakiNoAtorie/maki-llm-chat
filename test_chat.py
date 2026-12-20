@@ -188,6 +188,20 @@ def main():
     assert "| C1 | agreed | high | culling inverted | odin | ran |" in out and "naïve" in out, out
     rc, out = run("brief", "freya", "--claims", "C1", "--room", room, who="odin")
     assert 'You are "freya"' in out and "C1: culling inverted" in out, out
+    room = run("init", "subagents")[1].strip()  # the room above is closed by now
+    rc, brief = run("brief", "sif", "--task", "fix the parser", "--room", room, who="odin")
+    assert "subagent of odin" in brief and "post --as sif" in brief and "fix the parser" in brief, brief
+    tr = Path(tempfile.mkdtemp()) / "agent.jsonl"
+    tr.write_text(json.dumps({"message": {"content": brief}}) + "\n", encoding="utf-8")
+    stop = lambda text, path: run("substop", who="odin", CHAT_ROOM=room,
+                                  stdin=json.dumps({"last_assistant_message": text, "agent_transcript_path": str(path)}))
+    stop("parser fixed in p.py:3", tr)
+    stop("unbriefed answer", tr.parent / "missing.jsonl")
+    out = run("read", "--all", "--room", room, who="hera")[1]
+    assert "sif\nparser fixed in p.py:3" in out and "odin-sub\nunbriefed answer" in out, out
+    run("post", "done, see p.py", who="sif", CHAT_ROOM=room)
+    stop("done, see p.py", tr)
+    assert run("read", "--all", "--room", room, who="hera")[1].count("done, see p.py") == 1  # it posted itself: no echo
     home = Path(tempfile.mkdtemp())
     assert "installed in" in run("hooks", "--install-codex", CODEX_HOME=str(home))[1]
     assert "already installed" in run("hooks", "--install-codex", CODEX_HOME=str(home))[1]

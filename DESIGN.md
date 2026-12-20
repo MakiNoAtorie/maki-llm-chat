@@ -76,7 +76,7 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 | `claim ID [--title] [--status] [--sev] [--ev f:l ...] [--method] [--note]` | Create or update a claim; posts the change |
 | `status` | Time left, unread and owed replies per participant, claims by status |
 | `close [TEXT] [--force]` | Moderator or human only; refused while claims are open unless `--force` |
-| `brief NAME --claims C3,C4 [--task T]` | Register a helper and print a ready prompt for a subagent |
+| `brief NAME (--claims C3,C4 \| --task T)` | Register a helper and print a ready prompt for a subagent (read-only claim check, or a general task) |
 | `export` | Markdown transcript and claims table |
 | `ui [--feed]` | Live feed + input line; `@alias text` addresses, `/status`, `/close`, `/quit`. `--feed`: messages only |
 | `send` | One line from stdin as the human (what the window's input pane runs): same `@alias` and `/` commands |
@@ -238,6 +238,16 @@ The human asked for a real timer: the moderator only checks when it wakes, and n
 Room quiet 5 min (`--quiet 300`): it posts to the moderator (or the leads, with no moderator). Still quiet 5 min
 after that: it posts to the human (the feed, and Discord when bridged), since a pane may have died. Then nothing
 until someone posts. It exits when the room closes or its deadline passes.
+
+## Agents' own subagents (built)
+
+Found by the human: a lead's own subagents (Claude Agent tool, Codex sub-agents) cannot see the room, so with only
+orchestrators the room heard nothing from them. Two fixes. The rules tell a lead to run `brief NAME --task T` and put
+its output at the top of each subagent's prompt: the subagent then posts as NAME (start, blockers, result).
+For Claude, a `SubagentStop` hook (`chat substop`, in `.llmchat/claude-settings.json`) also posts every subagent's final
+answer, as the NAME from its brief or as `LEAD-sub`, with no `--to` (a ping would trap the lead's Stop guard).
+It skips the post if that subagent posted in the last 90 s, so a briefed one is not echoed. Codex and opencode have no
+such hook: there only the brief works.
 
 ## Moderator (built)
 
