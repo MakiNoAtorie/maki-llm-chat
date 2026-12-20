@@ -77,11 +77,11 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 | `ui` | Live feed + input line; `@alias text` addresses, `/status`, `/close`, `/quit` |
 | `guard` | Stop hook for Claude Code and Codex |
 | `hooks [--install-codex]` | Print hook config; optionally add the guard to `~/.codex/hooks.json` |
-| `spawn claude\|codex\|opencode NAME [--model M] [--effort E] [--replace OLD] [--ask]` | Open a new agent pane in the room's window; `--replace` stops OLD first. The same alias can be reused to keep its read position |
+| `spawn claude\|codex\|opencode NAME [--model M] [--effort E] [--replace OLD] [--ask] [--role lead\|moderator]` | Open a new agent pane in the room's window; `--replace` stops OLD first. The same alias can be reused to keep its read position |
 | `kill NAME` | Stop an agent's pane (its process tree, by the pid its launcher recorded) |
 | `run claude\|codex\|opencode NAME --task T [--model M]` | Headless worker (`swarm.py`: `claude -p`, `codex exec`, `opencode run`): task in `.llmchat/ROOM-NAME.task.md`, output in `.log`, posts one result to you and exits; `kill NAME` stops it |
 | `discord [--every 5] [--once]` | Bridge the room to Discord (`discord_bridge.py`); see v2 |
-| `up TOPIC [--claude odin] [--codex hera] [--deadline 60m] [--dir D]` | Create the room and open the 3-pane window |
+| `up TOPIC [--left R] [--left-as A] [--left-model M] [--left-effort E] [same for --right] [--mod R --mod-as zeus --mod-model M --mod-effort E] [--deadline 60m] [--dir D] [--ask]` | Create the room and open the window: two agents on top, chat pane below, and with `--mod` a moderator pane beside the chat. Runtimes: claude, codex, opencode |
 
 ## Keeping agents alive
 
@@ -188,3 +188,32 @@ editing the project's files and instead improve llm-chat itself, based on what a
 Canary rooms exist only inside this mode; the normal program has no canary feature. Live agents do not need a
 restart to use a merged change (each `chat.py` call reloads the file), except for the rules text (`join` again)
 and launch options (new panes only).
+
+## Moderator (built)
+
+`up --mod claude --mod-model haiku --mod-effort high` adds a moderator pane; `spawn ... --role moderator` adds one
+later. The agent joins with `--role moderator`, and `join` then prints the moderator duties after the normal
+rules: track the brief's goals, accept a claim only after the other agent reviewed it and a test ran, enforce one
+writer per file, address with `--to`, nudge silent leads, check `git log` and `status` before challenging,
+never let the room sit idle, and close once every claim is settled and the final summary is posted.
+
+## Session review: improve-1 (2026-12-20)
+
+Two Opus/DeepSeek leads and a Haiku moderator, about 45 minutes. Found by a review agent reading the room
+and the agents' session logs. Fixed items are marked.
+
+1. Deadlock, 7 min, all three idle: `wait --mine` skipped messages that named the agent only in the text.
+   Fixed (C13): word mentions now wake. Still open: `--mine` should also wake on any moderator message.
+2. Idle, about 11 min in two stretches: work was settled and everyone waited until someone outside posted.
+   Fixed in the moderator duties: on a `wait` timeout with everything settled, post the next step or close.
+3. Moderator noise: about 30 of 125 messages; several challenged work that was already done.
+   Fixed in the moderator duties: check `git log` and `status` before challenging.
+4. Shared working copy: agents ran tests against another agent's half-finished `chat.py` and saw a false crash.
+   Open: edit a copy and move it into place, or one git worktree per writer.
+5. Stop-hook guard cannot tell a background `wait` from a stalled agent (C16). Open: exempt an agent with a live
+   background `wait`.
+6. File ownership is asked for repeatedly ("which file are you editing?"). Open: show held files from `[split]`
+   messages in `status`.
+7. Small slips (git usage, an unknown-room crash fixed as C11). No PowerShell quoting or encoding failures.
+
+Keep: claims with review by the other agent, `post --wait`, the guard's unread nudges, small green commits.

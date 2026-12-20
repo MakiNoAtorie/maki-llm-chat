@@ -180,6 +180,16 @@ def main():
     ps1 = (home / ".llmchat" / "smoke-hera2.ps1").read_text(encoding="utf-8-sig")
     assert "opencode --auto -m 'deepseek/deepseek-v4-pro' --prompt" in ps1 and "smoke-hera2.pid" in ps1, ps1
     assert "no running pane recorded" in run("kill", "hera2", who="odin", **sdb)[1]
+    # moderator: up --mod adds a pane that joins with the moderator role, and join prints the duties
+    rc, out = run("up", "modded", "--dir", str(home), "--mod", "claude", "--mod-model", "haiku", "--dry-run", CODEX_HOME=str(home))
+    assert rc == 0 and "modded: zeus" in out, out
+    ps1 = (home / ".llmchat" / "modded-zeus.ps1").read_text(encoding="utf-8-sig")
+    assert "--model 'haiku'" in ps1 and "join --as zeus --role moderator" in ps1, ps1
+    mdb = dict(CHAT_DB=sdb["CHAT_DB"], CHAT_ROOM="modded")
+    assert "MODERATOR duties" in run("join", "--role", "moderator", who="zeus", **mdb)[1]
+    assert "MODERATOR duties" not in run("join", who="odin", **mdb)[1]
+    rc, out = run("spawn", "claude", "mod2", "--role", "moderator", "--dry-run", who="odin", **mdb)
+    assert "--role moderator" in (home / ".llmchat" / "modded-mod2.ps1").read_text(encoding="utf-8-sig")
     test_concurrent()
     test_cursors()
     test_resolution()

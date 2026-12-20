@@ -154,6 +154,21 @@ def create_room(c, topic, deadline=None, rid=None):
     return rid
 
 
+MOD_RULES = """
+MODERATOR duties. You write no code and edit no files.
+- Track every goal in the human's brief; name any goal with no claim yet.
+- A claim is agreed only after the OTHER agent reviewed it and a test ran. Challenge the rest.
+- One writer per file: flag any edit to a file someone else holds.
+- Address people with --to NAME, never only by name in the text.
+- A lead silent 5+ min while work is open (opencode has no Stop hook): post --to them the next concrete step.
+- Before any challenge, check git log and status: if it is already done, say nothing.
+- Spare time: have them challenge agreed claims. Use plain wait, not --mine: you must see everything.
+- Never let the room sit idle: when wait times out (exit 2) and all claims are settled, post the next step
+  from the brief --to a lead, or ask for the final summary and close.
+- 10 min before the deadline, ask for the final summary to human. Close once every claim is settled and it is posted.
+- Keep posts under 80 words."""
+
+
 def rules(r, alias, role, others):
     dl = f"Deadline {r['deadline'].replace('T', ' ').replace('+00:00', '')} UTC." if r["deadline"] else "No deadline."
     return f"""You are "{alias}" ({role}) in chat room "{r['id']}": {r['topic']}
@@ -170,7 +185,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 - brief NAME --claims C1,C2: helper prompt. run claude|codex|opencode NAME --task T: headless worker,
   posts its result to you. spawn|kill claude|codex|opencode NAME: only when the human asks.
 - status: claims, unread, owed replies. Only a moderator or the human can close the room.
-Start: run read."""
+Start: run read.""" + (MOD_RULES if role == "moderator" else "")
 
 
 # ---- commands ----
@@ -502,8 +517,8 @@ def raise_window(marker):
 def q(s): return "'" + str(s).replace("'", "''") + "'"  # PowerShell single-quoted literal
 
 
-def launch_line(runtime, alias, settings, model=None, effort=None, ask=False):
-    prompt = q(f"Your chat alias is {alias}. Run: {CMD} join --as {alias} and follow what it prints.")
+def launch_line(runtime, alias, settings, model=None, effort=None, ask=False, role="lead"):
+    prompt = q(f"Your chat alias is {alias}. Run: {CMD} join --as {alias} --role {role} and follow what it prints.")
     if runtime == "claude":
         return ("claude" + ("" if ask else " --dangerously-skip-permissions") + f" --settings {q(settings)}"
                 + (f" --model {q(model)}" if model else "") + (f" --effort {effort}" if effort else "") + f" {prompt}")
@@ -566,13 +581,13 @@ def cmd_spawn(c, a):
     r, by = get_room(c, a), me(a)
     rid, alias, db = r["id"], name(a.name), db_path().resolve()
     if r["status"] == "closed": die(f"room {rid} is closed")
-    line = launch_line(a.runtime, alias, claude_settings(db), a.model, a.effort, a.ask)
+    line = launch_line(a.runtime, alias, claude_settings(db), a.model, a.effort, a.ask, a.role)
     cmd = ["wt", "-w", rid, "split-pane", *pane(db, rid, alias, line)]
     if a.dry_run: return print(subprocess.list2cmdline(cmd))
     msg = (kill(db, rid, name(a.replace)) + "; " if a.replace else "") + f"spawned {alias} ({a.runtime}{' ' + a.model if a.model else ''})"
     with tx(c):
-        ensure(c, rid, alias, "lead", a.runtime)
-        c.execute("update participant set runtime=? where room=? and alias=?", (a.runtime, rid, alias))
+        ensure(c, rid, alias, a.role, a.runtime)
+        c.execute("update participant set runtime=?, role=? where room=? and alias=?", (a.runtime, a.role, rid, alias))
         post(c, rid, by, msg)
     subprocess.Popen(cmd)
     print(msg)
@@ -581,19 +596,24 @@ def cmd_spawn(c, a):
 def cmd_up(c, a):
     db = Path(a.dir).resolve() / ".llmchat" / "chat.db"
     c = connect(db)
-    for n in (a.left_as, a.right_as, a.me): name(n)
-    if len({a.left_as.lower(), a.right_as.lower(), a.me.lower()}) < 3: die("the three aliases must differ")
+    aliases = [a.left_as, a.right_as, a.me] + ([a.mod_as] if a.mod else [])
+    for n in aliases: name(n)
+    if len({n.lower() for n in aliases}) < len(aliases): die("the aliases must differ")
     rid = create_room(c, a.topic, a.deadline, a.id)
     ensure(c, rid, a.left_as, "lead", a.left)
     ensure(c, rid, a.right_as, "lead", a.right)
     ensure(c, rid, a.me, "human")
+    if a.mod: ensure(c, rid, a.mod_as, "moderator", a.mod)
     settings = claude_settings(db)
     # the window is named after the room so spawn can add panes to it later
     cmd = ["wt", "-w", rid, "new-tab", *pane(db, rid, a.left_as, launch_line(a.left, a.left_as, settings, a.left_model, a.left_effort, a.ask)),
            ";", "split-pane", "-H", "-s", "0.3", *pane(db, rid, a.me, f"python {q(HERE)} ui"),
            ";", "move-focus", "up",
            ";", "split-pane", "-V", *pane(db, rid, a.right_as, launch_line(a.right, a.right_as, settings, a.right_model, a.right_effort, a.ask))]
-    if "codex" in (a.left, a.right) and not codex_hooks()[3]:
+    if a.mod:  # moderator sits beside the chat pane: watched less than the leads
+        cmd += [";", "move-focus", "down", ";", "split-pane", "-V", "-s", "0.45",
+                *pane(db, rid, a.mod_as, launch_line(a.mod, a.mod_as, settings, a.mod_model, a.mod_effort, a.ask, "moderator"))]
+    if "codex" in (a.left, a.right, a.mod) and not codex_hooks()[3]:
         print("warning: Codex has no chat guard hook; run: hooks --install-codex", file=sys.stderr)
     if a.dry_run: return print(subprocess.list2cmdline(cmd))
     subprocess.Popen(cmd)
@@ -633,7 +653,7 @@ def main(argv=None):
     p = add("spawn"); p.add_argument("runtime", choices=RUNTIMES); p.add_argument("name")
     p.add_argument("--model", help="e.g. sonnet, gpt-6.2-sol, deepseek/deepseek-v4-pro"); p.add_argument("--replace", metavar="OLD")
     p.add_argument("--effort", choices=EFFORTS); p.add_argument("--ask", action="store_true")
-    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--role", choices=["lead", "moderator"], default="lead"); p.add_argument("--dry-run", action="store_true")
     p = add("kill"); p.add_argument("name")
     p = add("run"); p.add_argument("runtime", choices=RUNTIMES); p.add_argument("name")
     p.add_argument("--task", required=True); p.add_argument("--model")
@@ -642,6 +662,8 @@ def main(argv=None):
         p.add_argument(f"--{side}", choices=RUNTIMES, default=rt, help=f"runtime of the {side} pane")
         p.add_argument(f"--{side}-as", default=alias); p.add_argument(f"--{side}-model")
         p.add_argument(f"--{side}-effort", choices=EFFORTS, help="opencode: low, high or max")
+    p.add_argument("--mod", choices=RUNTIMES, help="add a moderator pane with this runtime")
+    p.add_argument("--mod-as", default="zeus"); p.add_argument("--mod-model"); p.add_argument("--mod-effort", choices=EFFORTS)
     p.add_argument("--me", default="human"); p.add_argument("--deadline", type=duration, default="60m"); p.add_argument("--id")
     p.add_argument("--dir", default="."); p.add_argument("--dry-run", action="store_true")
     p.add_argument("--ask", action="store_true", help="keep permission prompts (default: agents run with full permissions)")
