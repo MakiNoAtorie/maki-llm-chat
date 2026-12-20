@@ -32,7 +32,7 @@ def step(items, cur, key):
     if key == " ": it["n"] = 0 if it.get("n") else 1
     if key in ("right", "+"): it["n"] = min(top, it.get("n", 0) + 1)
     if key in ("left", "-"): it["n"] = max(0, it.get("n", 0) - 1)
-    if key.isdigit(): it["n"] = min(top, int(key))
+    if key in set("0123456789"): it["n"] = min(top, int(key))  # str.isdigit also passes "²", which int() rejects
     if key == "\r": return cur, True
     if key in ("\x1b", "q", "\x03"): return cur, None
     return cur, False

@@ -21,7 +21,7 @@ def test_pick():
 
 def test_count():
     with contextlib.redirect_stdout(io.StringIO()):
-        got = launcher.pick(items(), ["right", "right", "down", "down", "-", "up", "up", "7", "\r"])
+        got = launcher.pick(items(), ["right", "right", "down", "down", "-", "up", "up", "7", "²", "", "\r"])
     assert [x["label"] for x in got] == ["Claude Opus"] * 7, got
     with contextlib.redirect_stdout(io.StringIO()):  # at most one moderator
         assert len(launcher.pick(items(), ["up", "5", "\r"])) == 3
