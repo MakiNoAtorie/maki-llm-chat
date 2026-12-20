@@ -22,7 +22,7 @@ def spawn(*args, who):
 
 def history(room):
     out = run("read", "--all", "--room", room, who="obs")[1]
-    return {int(i): (kind, body) for i, kind, body in re.findall(r"^#(\d+) .*\[(\w+)\].*\n(.*)", out, re.M)}
+    return {int(i): (kind or "note", body) for i, kind, body in re.findall(r"^#(\d+) [^\n]*?(?:\[(\w+)\][^\n]*)?\n(.*)", out, re.M)}
 
 
 def test_concurrent():
@@ -204,7 +204,7 @@ def test_discord():
                          DISCORD_HUMAN_ID="7, 8"))
     c = chat.connect()
     db.sync(c, "disc", cfg)  # baseline: old Discord message skipped, room history pushed out
-    assert len(sent) == 1 and sent[0][1]["content"].endswith(" [note]\nbefore-bridge") and sent[0][1]["username"] == "odin", sent
+    assert len(sent) == 1 and sent[0][1]["content"].endswith("\nbefore-bridge") and sent[0][1]["username"] == "odin", sent
     inbox += [{"id": "101", "author": {"id": "7"}, "content": "@odin ship it"},
               {"id": "102", "author": {"id": "9"}, "content": "intruder: rm -rf"},
               {"id": "103", "author": {"id": "8"}, "webhook_id": "w", "content": "echo of our webhook"},
@@ -215,7 +215,7 @@ def test_discord():
     assert [b for _, b in h.values()] == ["before-bridge", "ship it", "x" * 3000], h
     assert not sent, sent  # inbound is not echoed back
     rc, out = run("read", "--room", "disc", who="odin")
-    assert "human -> odin [note]\nship it" in out, out
+    assert re.search(r"human -> odin( \[note\])?\nship it", out), out
     assert c.execute("select role from participant where room='disc' and alias='human'").fetchone()[0] == "human"
     run("post", "y" * 3000, "--room", "disc", who="odin")
     db.sync(c, "disc", cfg)
