@@ -271,10 +271,12 @@ def test_mine():
     out = run("status", "--room", "mine", who="me")[1]
     assert "held files: x chat.py, docs/DESIGN.md\n" in out, out
     rc, out = run("post", "I take chat.py", "--kind", "split", "--room", "mine", who="y")
-    assert rc != 0 and "held by x" in out, (rc, out)  # one writer per file
+    assert rc == 0 and "also held by x" in out, (rc, out)  # warns, still posts: worktrees share names
     assert run("post", "I take other.py", "--kind", "split", "--room", "mine", who="y")[0] == 0
+    run("post", "still editing chat.py, no release yet", "--kind", "split", "--room", "mine", who="x")
+    assert "held files: x" in run("status", "--room", "mine", who="me")[1]  # not a release
     run("post", "release all", "--kind", "split", "--room", "mine", who="x")
-    assert run("post", "I take chat.py", "--kind", "split", "--room", "mine", who="y")[0] == 0  # free after release
+    assert "also held" not in run("post", "I take chat.py", "--kind", "split", "--room", "mine", who="y")[1]  # free after release
     run("post", "release all", "--kind", "split", "--room", "mine", who="y")
     assert "held files" not in run("status", "--room", "mine", who="me")[1]
 

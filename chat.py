@@ -214,12 +214,10 @@ def cmd_post(c, a):
     body = (a.text if a.text is not None else sys.stdin.read()).strip()
     if not body: die("empty message")
     with tx(c):
-        if a.kind == "split" and alias != "human" and not re.search(r"\brelease", body, re.I):
-            for who, files in held_files(c, r["id"]).items():
-                clash = sorted({f for f in FILE.findall(body)} & set(files))
-                if who != alias and clash: die(f"{', '.join(clash)} already held by {who}: ask them to release it, or pick another file")
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
+        warn = split_clash(c, r["id"], alias, body) if a.kind == "split" and alias != "human" else ""
         mid = post(c, r["id"], alias, body, a.kind, to, a.re)
+    if warn: print(warn, file=sys.stderr)  # a warning, not a refusal: parallel worktrees legitimately share file names
     print(mid)
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
@@ -318,11 +316,23 @@ def claim(c, rid, alias, a):
     return post(c, rid, alias, body, "claim", claim=a.id)
 
 
+RELEASE = re.compile(r"^\s*release\b", re.I)  # only a leading 'release' frees files: 'release notes' must not
+
+
+def split_clash(c, rid, alias, body):
+    if RELEASE.search(body): return ""
+    out = []
+    for who, files in held_files(c, rid).items():
+        clash = sorted(set(FILE.findall(body)) & set(files))
+        if who != alias and clash: out.append(f"{', '.join(clash)} also held by {who}")
+    return "warning: " + "; ".join(out) + " (fine in separate worktrees; otherwise one writer per file)" if out else ""
+
+
 def held_files(c, rid):
     """Files each author holds: their latest [split] message; 'release' clears."""
     held = {}
     for m in c.execute("select author, body from message where room=? and kind='split' and author!='human' order by id", (rid,)):
-        held[m["author"]] = [] if re.search(r"\brelease", m["body"], re.I) else FILE.findall(m["body"])
+        held[m["author"]] = [] if RELEASE.search(m["body"]) else FILE.findall(m["body"])
     return held
 
 
