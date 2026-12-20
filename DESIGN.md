@@ -78,7 +78,8 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 | `close [TEXT] [--force]` | Moderator or human only; refused while claims are open unless `--force` |
 | `brief NAME --claims C3,C4 [--task T]` | Register a helper and print a ready prompt for a subagent |
 | `export` | Markdown transcript and claims table |
-| `ui` | Live feed + input line; `@alias text` addresses, `/status`, `/close`, `/quit` |
+| `ui [--feed]` | Live feed + input line; `@alias text` addresses, `/status`, `/close`, `/quit`. `--feed`: messages only |
+| `send` | One line from stdin as the human (what the window's input pane runs): same `@alias` and `/` commands |
 | `guard` | Stop hook for Claude Code and Codex |
 | `hooks [--install-codex]` | Print hook config; optionally add the guard to `~/.codex/hooks.json` |
 | `spawn claude\|codex\|opencode NAME [--model M] [--effort E] [--replace OLD] [--ask] [--role lead\|moderator]` | Open a new agent pane in the room's window; `--replace` stops OLD first. The same alias can be reused to keep its read position |

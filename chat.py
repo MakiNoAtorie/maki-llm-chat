@@ -188,6 +188,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 - brief NAME --claims C1,C2: helper prompt. run claude|codex|opencode NAME --task T: headless worker,
   posts its result to you. spawn|kill claude|codex|opencode NAME, restart NAME: only when the human asks.
 - status: claims, unread, owed replies. Only a moderator or the human can close the room.
+- [image: PATH] in a message is a picture from the human: open PATH to see it.
 Start: run read.""" + (MOD_RULES if role == "moderator" else "")
 
 
@@ -417,30 +418,67 @@ def cmd_export(c, a):
         print(f"### #{m['id']} {m['author']}{to} [{m['kind']}]{re_} {m['ts']}\n\n{m['body']}\n")
 
 
-def cmd_ui(c, a):
+def say(c, rid, alias, line):
+    """One line from the human: a /command or a post. Returns False on /quit."""
+    line = line.strip()
+    try:
+        if line == "/quit": return False
+        if line == "/status": print(status_text(c, rid))
+        elif line:
+            to = re.match(r"@([\w,-]+)\s+(.+)", line, re.S)
+            with tx(c):
+                if line.split() in (["/close"], ["/close", "--force"]): close(c, rid, alias, None, "--force" in line)
+                elif line == "/improve": improve(c, rid, alias)
+                elif to: post(c, rid, alias, to[2], to=to[1])
+                else: post(c, rid, alias, line)
+    except SystemExit:  # die() already printed why
+        pass
+    return True
+
+
+def ui_room(c, a):
     alias = name(a.as_ or os.environ.get("CHAT_AS") or "human")
     rid = get_room(c, a, any_open=True)["id"]
     c.execute("insert into participant(room, alias, role) values(?,?, 'human') "
               "on conflict(room, alias) do update set role='human'", (rid, alias))
+    return rid, alias
+
+
+def cmd_send(c, a):
+    """The input pane posts each line here (text on stdin)."""
+    rid, alias = ui_room(c, a)
+    say(c, rid, alias, sys.stdin.read())
+
+
+def cmd_ui(c, a):
+    rid, alias = ui_room(c, a)
     os.system("")  # turns on ANSI colors in old Windows consoles
     colors = [36, 33, 35, 32, 34, 31]
-
     lock, buf = threading.Lock(), []  # buf: the line being typed, redrawn under each new message
+    prompt = "" if a.feed else "> "
 
     def feed():
         conn, last = connect(), 0
         while True:
-            for m in conn.execute("select * from message where room=? and id>? order by id", (rid, last)).fetchall():
-                with lock:
-                    sys.stdout.write(f"\r\x1b[2K\x1b[{colors[sum(map(ord, m['author'])) % len(colors)]}m{fmt(m)}\x1b[0m\n"
-                                     + "".join(buf))
-                    sys.stdout.flush()
-                last = m["id"]
-            time.sleep(0.5)
+            try:
+                for m in conn.execute("select * from message where room=? and id>? order by id", (rid, last)).fetchall():
+                    with lock:
+                        sys.stdout.write(f"\r\x1b[2K\x1b[{colors[sum(map(ord, m['author'])) % len(colors)]}m{fmt(m)}\x1b[0m\n"
+                                         + prompt + "".join(buf))
+                        sys.stdout.flush()
+                    last = m["id"]
+                time.sleep(0.5)
+            except KeyboardInterrupt:  # ctrl+c with nothing selected: keep the feed
+                pass
+
+    if a.feed:
+        print(f"room {rid}: messages. Type in the pane below; select here with the mouse to copy.")
+        return feed()
 
     def getline():
-        if os.name != "nt" or not sys.stdin.isatty(): return input()
+        if os.name != "nt" or not sys.stdin.isatty(): return input(prompt)
         import msvcrt
+        sys.stdout.write(prompt); sys.stdout.flush()
         while True:
             ch = msvcrt.getwch()
             with lock:
@@ -463,22 +501,9 @@ def cmd_ui(c, a):
     print(f"room {rid}: type to post as {alias}. '@name text' addresses someone. /status /close /improve /quit")
     while True:
         try:
-            line = getline().strip()
+            if not say(c, rid, alias, getline()): return
         except (EOFError, KeyboardInterrupt):
             return
-        try:
-            if not line: continue
-            if line == "/quit": return
-            if line == "/status": print(status_text(c, rid))
-            else:
-                to = re.match(r"@([\w,-]+)\s+(.+)", line)
-                with tx(c):
-                    if line.split() in (["/close"], ["/close", "--force"]): close(c, rid, alias, None, "--force" in line)
-                    elif line == "/improve": improve(c, rid, alias)
-                    elif to: post(c, rid, alias, to[2], to=to[1])
-                    else: post(c, rid, alias, line)
-        except SystemExit:  # die() already printed why
-            pass
 
 
 def cmd_discord(c, a):
@@ -613,14 +638,48 @@ def label(alias, runtime, model=None):
             f"Write-Host \"$e[48;2;{r};{g};{b}m$e[38;2;0;0;0m{tag}$e[0m\"\n")
 
 
-def pane(db, rid, alias, line, runtime=None, model=None):
+def input_pane(db):
+    """The human's input line on PowerShell's own editor (PSReadLine): cursor keys, selection, copy, paste.
+    /img [text] saves the clipboard image under .llmchat/img and posts its path."""
+    img = q(db.parent / "img")
+    return f"""$OutputEncoding = New-Object Text.UTF8Encoding $false; [Console]::OutputEncoding = $OutputEncoding
+$env:PYTHONIOENCODING = 'utf-8'
+Import-Module PSReadLine; Set-PSReadLineOption -HistorySaveStyle SaveNothing
+[Console]::TreatControlCAsInput = $true  # ctrl+c copies the selection or clears the line, never stops the loop
+# plain text, not PowerShell: one colour, and Enter always sends (an apostrophe would otherwise open a string)
+$w = 'Gray'; Set-PSReadLineOption -Colors @{{Default=$w; Comment=$w; Keyword=$w; String=$w; Operator=$w; Variable=$w;
+  Command=$w; Parameter=$w; Type=$w; Number=$w; Member=$w; Error='Green'}}
+Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {{
+  $t = $c = $null; [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$t, [ref]$c)
+  $global:chatline = $t; if ($t) {{ [Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory($t) }}
+  [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine(); [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+}}
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Write-Host "'@name text' addresses someone. /img [text] posts the copied image. /status /close /improve" -ForegroundColor DarkGray
+while ($true) {{
+  Write-Host -NoNewline '> ' -ForegroundColor Green
+  $global:chatline = $null; $null = PSConsoleHostReadLine; $l = $global:chatline
+  Write-Host -NoNewline "$([char]27)[1A$([char]27)[2K"; if ($l) {{ Write-Host "> $l" -ForegroundColor DarkGray }}  # the editor was cleared: show what was sent
+  if ($l -match '^\\s*/img\\b(.*)') {{
+    $i = [Windows.Forms.Clipboard]::GetImage()
+    if (-not $i) {{ Write-Host 'no image on the clipboard' -ForegroundColor Yellow; continue }}
+    New-Item -ItemType Directory -Force {img} | Out-Null
+    $p = Join-Path {img} ((Get-Date -Format 'yyyyMMdd-HHmmss') + '.png')
+    $i.Save($p, [Drawing.Imaging.ImageFormat]::Png)
+    $l = ($matches[1].Trim() + " [image: $p]").Trim()
+  }}
+  if ($l -and $l.Trim()) {{ $l | python {q(HERE)} send }}
+}}"""
+
+
+def pane(db, rid, alias, line, runtime=None, model=None, part=""):
     """Write the pane's launcher (env, pid file, colour label, command) and return its wt arguments."""
-    p = db.parent / f"{rid}-{alias}.ps1"
+    p = db.parent / f"{rid}-{alias}{part}.ps1"
     p.write_text(f"$env:CHAT_DB={q(db)}; $env:CHAT_ROOM={q(rid)}; $env:CHAT_AS={q(alias)}\n"
                  + (label(alias, runtime, model) if runtime else "")
-                 + f"$PID | Set-Content {q(db.parent / f'{rid}-{alias}.pid')}\n{line}\n",
+                 + f"$PID | Set-Content {q(db.parent / f'{rid}-{alias}{part}.pid')}\n{line}\n",
                  encoding="utf-8-sig")  # BOM: PowerShell 5.1 reads BOM-less files as ANSI
-    return ["-d", str(db.parent.parent), "--title", f"{rid}: {alias}", "--suppressApplicationTitle",
+    return ["-d", str(db.parent.parent), "--title", f"{rid}: {alias}{part}", "--suppressApplicationTitle",
             "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", str(p)]
 
 
@@ -728,7 +787,7 @@ def window_cmd(db, rid, agents, mod=None, ask=False, me="human"):
     ap = lambda x: agent_pane(db, rid, x["alias"], x["runtime"], x.get("model"), x.get("effort"), ask, x.get("role", "lead"))
     split = lambda d, k, x: [";", "split-pane", d, "-s", f"{k / (k + 1):.3f}", *ap(x)]  # new pane takes k/(k+1): equal parts
     cmd = ["wt", "-w", rid, "new-tab", *ap(agents[0]),
-           ";", "split-pane", "-H", "-s", "0.3", *pane(db, rid, me, f"python {q(HERE)} ui")]
+           ";", "split-pane", "-H", "-s", "0.35", *pane(db, rid, me, f"python {q(HERE)} ui --feed")]
     if mod: cmd += [";", "split-pane", "-V", "-s", "0.45", *ap(mod)]
     n = len(agents); rows = -(-n // 5)
     sizes = [n // rows + (r < n % rows) for r in range(rows)]
@@ -740,7 +799,9 @@ def window_cmd(db, rid, agents, mod=None, ask=False, me="human"):
     for r in range(rows):
         if rows > 1: cmd += [";", "focus-pane", "-t", str(ids[r])]
         for j in range(1, sizes[r]): cmd += split("-V", sizes[r] - j, agents[starts[r] + j])
-    return cmd
+    # input pane last, so the agent pane ids above stay as they are; it ends up focused.
+    # 0.4: wt silently drops a split smaller than about 3 rows, and 0.25 of a default window was
+    return cmd + [";", "focus-pane", "-t", "1", ";", "split-pane", "-H", "-s", "0.4", *pane(db, rid, me, input_pane(db), part="-input")]
 
 
 def cmd_up(c, a):
@@ -792,7 +853,8 @@ def main(argv=None):
     add("improve")
     p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
     add("export")
-    add("ui")
+    p = add("ui"); p.add_argument("--feed", action="store_true", help="messages only; the input pane types")
+    add("send", help="post one line from stdin as the human: '@name text', /status, /close, /improve")
     add("guard")
     add("statusline", help="Claude status line: the pane's name in its model colour")
     p = add("hooks"); p.add_argument("--install-codex", action="store_true")

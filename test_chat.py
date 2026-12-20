@@ -189,6 +189,11 @@ def main():
     assert "move-focus" not in out and out.index("focus-pane -t 0") < out.index("modded: hera"), out
     ps1 = (home / ".llmchat" / "modded-zeus.ps1").read_text(encoding="utf-8-sig")
     assert "--model 'haiku'" in ps1 and "join --as zeus --role moderator" in ps1, ps1
+    # chat area: a read-only feed, then the input pane (PSReadLine) split off it last, so it ends up focused
+    assert out.index("modded: human\"") < out.rindex("focus-pane -t 1") < out.index("modded: human-input"), out
+    assert "ui --feed" in (home / ".llmchat" / "modded-human.ps1").read_text(encoding="utf-8-sig")
+    inp = (home / ".llmchat" / "modded-human-input.ps1").read_text(encoding="utf-8-sig")
+    assert "PSConsoleHostReadLine" in inp and "GetImage()" in inp and " send" in inp and "CHAT_AS='human'" in inp, inp
     # colour label: pale orange for Haiku tints the pane (OSC 11) and names it; the Claude status line shows it
     assert "]11;rgb:2e/28/23" in ps1 and "245;205;170" in ps1 and " zeus · haiku " in ps1, ps1
     rc, out = run("statusline", stdin='{"model": {"display_name": "Haiku"}}', CHAT_AS="zeus", CHAT_COLOR="245;205;170")
@@ -196,6 +201,12 @@ def main():
     settings = json.loads((home / ".llmchat" / "claude-settings.json").read_text())
     assert settings["statusLine"]["command"].endswith(" statusline"), settings
     mdb = dict(CHAT_DB=sdb["CHAT_DB"], CHAT_ROOM="modded")
+    # send: what the input pane runs for each line; '@name' addresses, /status prints and posts nothing
+    assert run("send", stdin="@zeus see this [image: C:/x.png]\n", who="human", **mdb)[0] == 0
+    rc, got = run("send", stdin="/status", who="human", **mdb)
+    assert rc == 0 and "zeus" in got, got
+    got = run("read", "--all", who="obs", **mdb)[1]
+    assert "human -> zeus" in got and "see this [image: C:/x.png]" in got and "/status" not in got, got
     assert "MODERATOR duties" in run("join", "--role", "moderator", who="zeus", **mdb)[1]
     assert "MODERATOR duties" not in run("join", who="odin", **mdb)[1]
     rc, out = run("spawn", "claude", "mod2", "--role", "moderator", "--dry-run", who="odin", **mdb)

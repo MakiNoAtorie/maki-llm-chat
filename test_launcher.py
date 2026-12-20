@@ -30,7 +30,7 @@ def test_count():
     with contextlib.redirect_stdout(out):
         launcher.launch(got, d, dry_run=True)
     cmd = out.getvalue()  # 7 agents in rows of 4 and 3; pane ids: 0 odin, 1 chat, 2 moderator, 3 tyr (row 2)
-    assert cmd.count("split-pane -H") == 2 and "-s 0.750" in cmd, cmd
+    assert cmd.count("split-pane -H") == 3 and "-s 0.750" in cmd, cmd
     assert cmd.index(": loki") < cmd.index("focus-pane -t 3") < cmd.index(": frigg"), cmd
 
 

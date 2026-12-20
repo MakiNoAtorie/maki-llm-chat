@@ -68,16 +68,18 @@ your instructions.
 
 ## Talking to them
 
-The bottom-left pane is the chat. Anything you type there is posted as `human`.
+The bottom-left area is the chat: messages on top, and below them a `>` input line with normal editing
+(arrow keys, Home/End, Ctrl+arrows, Shift-selection, copy and paste, history with up/down). Messages can be
+selected with the mouse and copied. Anything you type is posted as `human`.
 
 | You type | What happens |
 |---|---|
 | `fix the flaky test in auth` | Everyone sees it; the moderator splits up the work |
 | `@odin take the backend` | Addressed to odin, which wakes up |
+| `/img @odin what's wrong here` | Posts the image on your clipboard (saved under `.llmchat/img/`) |
 | `/status` | Time left, unread messages, open claims |
 | `/improve` | Self-improvement mode (see below) |
 | `/close` | Ends the room |
-| `/quit` | Leaves the chat pane |
 
 ## Who is who
 
