@@ -207,13 +207,17 @@ def test_swarm():
     assert swarm.headless("claude", "do it", "sonnet")[1:] == ["-p", "do it", "--dangerously-skip-permissions", "--model", "sonnet"]
     assert swarm.headless("opencode", "x", "m")[1:] == ["run", "x", "-m", "m"]
     # fake runtime: posts like a real worker would, using only the env the launcher sets
-    swarm.headless = lambda rt, prompt, model=None: [sys.executable, CHAT, "post", "--to", "odin", "--kind", "verify", "done: " + prompt]
+    # it also opens a room of its own: rooms that open rooms
+    swarm.headless = lambda rt, prompt, model=None: [sys.executable, "-c", "import subprocess as s, sys; c = [sys.executable, sys.argv[1]]; "
+        "s.run(c + ['init', 'deep', '--id', 'deep'], check=True); s.run(c + ['post', '--to', 'odin', '--kind', 'verify', sys.argv[2]], check=True)",
+        CHAT, "done: " + prompt]
     c = chat.connect()
     p = swarm.run(c, "sw", "odin", "claude", "w1", "count files")
     assert p.wait(timeout=60) == 0
     rc, out = run("wait", "--timeout", "5", "--room", "sw", who="odin")  # a lead in another room waits on the sub-room
     assert rc == 0 and "w1 -> odin [verify]\ndone: Your chat alias is w1" in out, out
     db = Path(ENV["CHAT_DB"]).parent
+    assert c.execute("select 1 from room where id='deep'").fetchone()
     assert "Task: count files" in (db / "sw-w1.task.md").read_text(encoding="utf-8") and (db / "sw-w1.pid").exists()
     row = c.execute("select role, runtime, parent from participant where room='sw' and alias='w1'").fetchone()
     assert tuple(row) == ("helper", "claude", "odin"), tuple(row)
