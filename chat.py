@@ -378,6 +378,20 @@ def cmd_ui(c, a):
             pass
 
 
+def cmd_discord(c, a):
+    import urllib.error
+    import discord_bridge
+    rid = get_room(c, a, any_open=True)["id"]
+    cfg = discord_bridge.config()
+    while True:
+        try:
+            discord_bridge.sync(c, rid, cfg)
+        except (urllib.error.URLError, OSError) as e:
+            print(f"discord: {e}", file=sys.stderr)
+        if a.once or c.execute("select status from room where id=?", (rid,)).fetchone()[0] == "closed": return
+        time.sleep(a.every)
+
+
 def cmd_guard(c, a):
     alias = os.environ.get("CHAT_AS")
     if not alias or not db_path().exists(): return
@@ -561,6 +575,7 @@ def main(argv=None):
     add("ui")
     add("guard")
     p = add("hooks"); p.add_argument("--install-codex", action="store_true")
+    p = add("discord"); p.add_argument("--every", type=float, default=5); p.add_argument("--once", action="store_true")
     p = add("spawn"); p.add_argument("runtime", choices=RUNTIMES); p.add_argument("name")
     p.add_argument("--model", help="e.g. sonnet, gpt-6.2-sol, deepseek/deepseek-v4-pro"); p.add_argument("--replace", metavar="OLD")
     p.add_argument("--effort", choices=EFFORTS); p.add_argument("--ask", action="store_true")
