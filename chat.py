@@ -355,19 +355,45 @@ def cmd_ui(c, a):
     os.system("")  # turns on ANSI colors in old Windows consoles
     colors = [36, 33, 35, 32, 34, 31]
 
+    lock, buf = threading.Lock(), []  # buf: the line being typed, redrawn under each new message
+
     def feed():
         conn, last = connect(), 0
         while True:
             for m in conn.execute("select * from message where room=? and id>? order by id", (rid, last)).fetchall():
-                print(f"\x1b[{colors[sum(map(ord, m['author'])) % len(colors)]}m{fmt(m)}\x1b[0m", flush=True)
+                with lock:
+                    sys.stdout.write(f"\r\x1b[2K\x1b[{colors[sum(map(ord, m['author'])) % len(colors)]}m{fmt(m)}\x1b[0m\n"
+                                     + "".join(buf))
+                    sys.stdout.flush()
                 last = m["id"]
             time.sleep(0.5)
+
+    def getline():
+        if os.name != "nt" or not sys.stdin.isatty(): return input()
+        import msvcrt
+        while True:
+            ch = msvcrt.getwch()
+            with lock:
+                if ch in "\r\n":
+                    line = "".join(buf)
+                    buf.clear()
+                    sys.stdout.write("\n")
+                    return line
+                if ch == "\x03": raise KeyboardInterrupt
+                if ch == "\x1a": raise EOFError
+                if ch in "\x00\xe0": msvcrt.getwch()  # arrow/function keys arrive as two chars: ignore both
+                elif ch == "\b":
+                    if buf: buf.pop(); sys.stdout.write("\b \b")
+                elif ch.isprintable():
+                    buf.append(ch)
+                    sys.stdout.write(ch)
+                sys.stdout.flush()
 
     threading.Thread(target=feed, daemon=True).start()
     print(f"room {rid}: type to post as {alias}. '@name text' addresses someone. /status /close /quit")
     while True:
         try:
-            line = input().strip()
+            line = getline().strip()
         except (EOFError, KeyboardInterrupt):
             return
         try:
