@@ -185,7 +185,19 @@ def main():
     test_resolution()
     test_discord()
     test_swarm()
+    test_mine()
     print("ok")
+
+
+def test_mine():
+    run("init", "mine", "--id", "mine")
+    run("join", "--room", "mine", who="me")
+    run("post", "noise", "--room", "mine", who="x")
+    rc, out = run("wait", "--mine", "--timeout", "1", "--room", "mine", who="me")
+    assert rc == 2 and "noise" not in out, (rc, out)
+    run("post", "ping", "--to", "me", "--room", "mine", who="x")
+    rc, out = run("wait", "--mine", "--timeout", "1", "--room", "mine", who="me")
+    assert rc == 0 and "noise" in out and "ping" in out, (rc, out)  # wake filtered, delivery not
 
 
 def test_swarm():
