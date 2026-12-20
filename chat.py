@@ -212,6 +212,10 @@ def cmd_join(c, a):
 def cmd_post(c, a):
     r, alias = get_room(c, a), me(a)
     body = (a.text if a.text is not None else sys.stdin.read()).strip()
+    if a.kind == "close":  # a close post closes the room, as the close command does
+        with tx(c): close(c, r["id"], alias, body or None, False)
+        print("closed")
+        return
     if not body: die("empty message")
     with tx(c):
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
@@ -297,6 +301,8 @@ def claim(c, rid, alias, a):
         changes.append(f"new: {a.title}")
     elif a.title and row["owner"] != alias:
         die(f"{a.id} already exists, owned by {row['owner']}: pick another id, or update it without --title")
+    elif a.title and row["status"] != "open":
+        die(f"{a.id} already exists as {row['status']}: pick a new id")
     elif a.title and a.title != row["title"]:
         upd["title"] = a.title
         changes.append(f"title={a.title}")
@@ -304,6 +310,9 @@ def claim(c, rid, alias, a):
         if val and val != row[field]:
             upd[field] = val
             changes.append(f"{field}={val}")
+    if a.status == "agreed":  # the reviewer agrees after a run, never the owner
+        if alias == row["owner"]: die(f"{a.id}: the owner cannot mark its own claim agreed; another agent reviews it")
+        if (a.method or row["method"]) != "ran": die(f"{a.id}: agreed needs --method ran (a test ran)")
     if a.ev:
         upd["evidence"] = json.dumps(json.loads(row["evidence"]) + a.ev)
         changes.append("ev+" + ", ".join(a.ev))

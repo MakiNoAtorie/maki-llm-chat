@@ -145,7 +145,8 @@ def main():
     run("init", "unrelated", "--id", "other")  # a closed room must not hand its agents over to this one
     rc, out = run("close", who="zeus")
     assert rc == 1 and "C1" in out, out
-    run("claim", "C1", "--status", "agreed", who="odin")
+    assert "owner cannot" in run("claim", "C1", "--status", "agreed", "--method", "ran", who="odin")[1]
+    run("claim", "C1", "--status", "agreed", "--method", "ran", who="hera")
     assert run("close", "done", who="zeus") == (0, "closed\n")
     run("init", "human can close", "--id", "hc")
     assert run("close", "--room", "hc", who="human") == (0, "closed\n")
@@ -168,7 +169,7 @@ def main():
     assert run("init", "x", "--deadline", "0s")[0] == 64  # usage errors must not look like a wait timeout
     assert "bad alias" in run("post", "x", "--room", "short", who="../evil")[1]
     rc, out = run("export", "--room", room)
-    assert "| C1 | agreed | high | culling inverted | odin | read |" in out and "naïve" in out, out
+    assert "| C1 | agreed | high | culling inverted | odin | ran |" in out and "naïve" in out, out
     rc, out = run("brief", "freya", "--claims", "C1", "--room", room, who="odin")
     assert 'You are "freya"' in out and "C1: culling inverted" in out, out
     home = Path(tempfile.mkdtemp())
@@ -227,7 +228,27 @@ def main():
     test_swarm()
     test_mine()
     test_improve_closed()
+    test_claim_rules()
     print("ok")
+
+
+def test_claim_rules():
+    # the owner cannot agree its own claim, agreed needs a run, a settled id is not reused, only a moderator closes by post
+    run("init", "rules", "--id", "rules")
+    run("join", "--room", "rules", "--role", "moderator", who="zeus")
+    run("join", "--room", "rules", who="freya")
+    run("join", "--room", "rules", who="hera")
+    run("claim", "K1", "--title", "fn leaks", "--method", "read", "--room", "rules", who="freya")
+    rc, out = run("claim", "K1", "--status", "agreed", "--method", "ran", "--room", "rules", who="freya")
+    assert rc == 1 and "owner cannot" in out, out
+    rc, out = run("claim", "K1", "--status", "agreed", "--room", "rules", who="hera")
+    assert rc == 1 and "needs --method ran" in out, out
+    assert run("claim", "K1", "--status", "agreed", "--method", "ran", "--room", "rules", who="hera")[0] == 0
+    rc, out = run("claim", "K1", "--title", "other", "--room", "rules", who="freya")
+    assert rc == 1 and "already exists as agreed" in out, out
+    rc, out = run("post", "done", "--kind", "close", "--room", "rules", who="hera")
+    assert rc == 1 and "only a moderator" in out, out
+    assert run("post", "done", "--kind", "close", "--room", "rules", who="zeus") == (0, "closed\n")
 
 
 def test_improve_closed():
