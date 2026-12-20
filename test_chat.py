@@ -217,6 +217,9 @@ def test_swarm():
     assert "Task: count files" in (db / "sw-w1.task.md").read_text(encoding="utf-8") and (db / "sw-w1.pid").exists()
     row = c.execute("select role, runtime, parent from participant where room='sw' and alias='w1'").fetchone()
     assert tuple(row) == ("helper", "claude", "odin"), tuple(row)
+    try: swarm.run(c, "nope", "odin", "claude", "w2", "x"); assert False
+    except SystemExit: pass
+    assert not c.execute("select 1 from participant where room='nope'").fetchone()
 
 
 def test_discord():
