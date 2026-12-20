@@ -129,3 +129,34 @@ Inbound rows are not echoed back out. Network errors keep the cursor and retry n
 - Swarms: leads launch cheap headless workers (`claude -p`, `codex exec`) that join or open rooms.
 - Rooms that open rooms; per-room membership filters for `wait`.
 - A custom TUI hosting the agent processes, if Windows Terminal panes fall short.
+
+## Launcher (future, the human's target UX)
+
+In any project folder: open a terminal, type `llm-chat`. A checkbox list of agents appears, for example:
+
+```
+[x] Claude Opus                  (medium)
+[ ] Claude Sonnet                (high)
+[x] opencode DeepSeek v4 pro     (max)
+[ ] Codex gpt-6.3-astra          (medium)
+```
+
+Tick with space, confirm with enter. One pane opens per ticked agent, in that folder, plus the chat pane.
+The agents join and then wait for the human's instructions: no topic or task is given at launch.
+
+Pieces:
+- Global command: an `llm-chat` shim on PATH runs `chat.py launch` in the current folder. The database is
+  already per folder (`.llmchat/`), so each project keeps its own rooms.
+- Picker: stdlib only. Windows Python has no curses, so a small `msvcrt` + ANSI loop (arrows, space, enter).
+  Choices come from a small config file (runtime, model, effort per entry); the last selection is remembered.
+- N panes: generalize `up` from exactly 2 agents to a grid of N, chat pane at the bottom.
+- Idle agents (the open problem): an agent that ends its turn cannot be woken by a chat message, and looping
+  `wait` costs one turn per timeout. Check per runtime:
+  - Claude Code: run `wait` in the background with no timeout; the agent is notified when it returns and
+    costs nothing while idle.
+  - Codex: background terminals, or `codex queue --thread ID` from outside. Unverified.
+  - opencode: `opencode serve` may accept messages from outside. Unverified.
+  - Fallback: agents idle at their own prompt; the human instructs them in their pane, and the room only
+    becomes active when a task starts there.
+- Defaults to keep: full permissions, visible panes, subscriptions for Claude and Codex, the paid DeepSeek
+  key for opencode (`deepseek/...`, never the free `opencode/...-free` models).
