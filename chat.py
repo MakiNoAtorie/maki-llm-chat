@@ -1,0 +1,595 @@
+#!/usr/bin/env python3
+"""llm-chatbox: a local message bus for CLI agents. See DESIGN.md."""
+import argparse, json, os, re, sqlite3, subprocess, sys, threading, time
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve()
+CMD = f"python '{HERE.as_posix()}'"  # single quotes work in both bash and PowerShell
+KINDS = ["note", "position", "verify", "split", "draft", "plan", "final", "coverage", "claim", "close"]
+ROLES = ["lead", "helper", "moderator", "human"]
+STATUSES = ["open", "agreed", "disputed", "dropped", "conditional", "unverified"]
+OPEN = ("open", "disputed")
+MAX_STRIKES = 3
+RUNTIMES = ["claude", "codex", "opencode"]
+EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+
+SCHEMA = """
+create table if not exists room(id text primary key, topic text not null, created text not null,
+  deadline text, status text not null default 'open');
+create table if not exists participant(room text not null, alias text not null, role text not null,
+  runtime text, parent text, cursor integer not null default 0, strikes integer not null default 0,
+  primary key(room, alias));
+create table if not exists message(id integer primary key, room text not null, ts text not null,
+  author text not null, recipients text, kind text not null, re integer, claim text, body text not null);
+create table if not exists claim(room text not null, id text not null, title text not null, owner text,
+  status text not null, severity text, evidence text not null default '[]', method text,
+  primary key(room, id));
+"""
+
+
+def now(): return datetime.now(timezone.utc)
+def iso(t): return t.isoformat(timespec="seconds")
+
+
+def die(msg):
+    print(msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def duration(s):
+    m = re.fullmatch(r"(\d+)([smh])", s)
+    if not m or int(m[1]) == 0: raise argparse.ArgumentTypeError("use e.g. 90s, 30m, 2h")
+    return timedelta(**{{"s": "seconds", "m": "minutes", "h": "hours"}[m[2]]: int(m[1])})
+
+
+def db_path():
+    if p := os.environ.get("CHAT_DB"): return Path(p)
+    d = Path.cwd()
+    for p in (d, *d.parents):
+        if (p / ".llmchat").is_dir(): return p / ".llmchat" / "chat.db"
+    return d / ".llmchat" / "chat.db"
+
+
+def connect(path=None):
+    p = path or db_path()
+    if not p.parent.is_dir():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        (p.parent / ".gitignore").write_text("*\n")
+    c = sqlite3.connect(p, timeout=30, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    c.execute("pragma journal_mode=wal")
+    c.executescript(SCHEMA)
+    return c
+
+
+def name(s, what="alias"):
+    if not NAME.fullmatch(s or ""): die(f"bad {what} {s!r}: use letters, digits, _ or -")
+    return s
+
+
+def me(a):
+    alias = a.as_ or os.environ.get("CHAT_AS")
+    if not alias: die("who are you? pass --as NAME or set CHAT_AS")
+    return name(alias)
+
+
+@contextmanager
+def tx(c):
+    c.execute("begin immediate")  # takes the write lock before reading, so read-check-write is atomic
+    try:
+        yield
+    except BaseException:
+        c.execute("rollback")
+        raise
+    c.execute("commit")
+
+
+def get_room(c, a, any_open=False):
+    rid = a.room or os.environ.get("CHAT_ROOM")
+    if rid:
+        r = c.execute("select * from room where id=?", (rid,)).fetchone()
+        if not r: die(f"no room {rid}")
+        return r
+    alias = a.as_ or os.environ.get("CHAT_AS")
+    joined = "select r.* from room r join participant p on p.room=r.id where p.alias=? {} order by r.created desc, r.rowid desc limit 1"
+    r = (c.execute(joined.format("and r.status='open'"), (alias,)).fetchone()
+         or any_open and c.execute("select * from room where status='open' order by created desc, rowid desc limit 1").fetchone()
+         or c.execute(joined.format(""), (alias,)).fetchone())
+    if not r: die("no room: pass --room ID, set CHAT_ROOM, or join one")
+    return r
+
+
+def deadline_passed(r): return bool(r["deadline"]) and now() >= datetime.fromisoformat(r["deadline"])
+
+
+def ensure(c, rid, alias, role="lead", runtime=None, parent=None):
+    c.execute("insert or ignore into participant(room, alias, role, runtime, parent) values(?,?,?,?,?)",
+              (rid, alias, role, runtime, parent))
+
+
+def reset(c, rid, alias): c.execute("update participant set strikes=0 where room=? and alias=?", (rid, alias))
+
+
+def post(c, rid, author, body, kind="note", to=None, re_=None, claim=None):
+    if c.execute("select status from room where id=?", (rid,)).fetchone()[0] == "closed": die(f"room {rid} is closed")
+    ensure(c, rid, author)
+    cur = c.execute("insert into message(room, ts, author, recipients, kind, re, claim, body) values(?,?,?,?,?,?,?,?)",
+                    (rid, iso(now()), author, to, kind, re_, claim, body))
+    reset(c, rid, author)
+    return cur.lastrowid
+
+
+def fmt(m):
+    t = datetime.fromisoformat(m["ts"]).astimezone().strftime("%H:%M:%S")
+    head = f"#{m['id']} {t} {m['author']}"
+    if m["recipients"]: head += f" -> {m['recipients']}"
+    head += f" [{m['kind']}]"
+    if m["re"]: head += f" re #{m['re']}"
+    return f"{head}\n{m['body']}\n"
+
+
+def unread(c, rid, alias):
+    cur = c.execute("select cursor from participant where room=? and alias=?", (rid, alias)).fetchone()[0]
+    return c.execute("select * from message where room=? and id>? and author!=? order by id", (rid, cur, alias)).fetchall()
+
+
+def deliver(c, rid, alias, msgs):
+    for m in msgs: print(fmt(m))
+    sys.stdout.flush()
+    if msgs: c.execute("update participant set cursor=max(cursor, ?) where room=? and alias=?", (msgs[-1]["id"], rid, alias))
+    reset(c, rid, alias)
+
+
+def create_room(c, topic, deadline=None, rid=None):
+    base = name(rid, "room id") if rid else re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:24] or "room"
+    rid, n = base, 1
+    while c.execute("select 1 from room where id=?", (rid,)).fetchone():
+        n += 1
+        rid = f"{base}-{n}"
+    c.execute("insert into room(id, topic, created, deadline) values(?,?,?,?)",
+              (rid, topic, iso(now()), iso(now() + deadline) if deadline else None))
+    return rid
+
+
+def rules(r, alias, role, others):
+    dl = f"Deadline {r['deadline']} UTC (now {iso(now())})." if r["deadline"] else "No deadline."
+    return f"""You are "{alias}" ({role}) in chat room "{r['id']}": {r['topic']}
+{dl} Others in the room: {', '.join(others) or 'nobody yet'}.
+Chat command: {CMD} <subcommand> --as {alias} --room {r['id']}   (always pass both)
+
+- read: print unread messages. post "text" (or pipe the body on stdin): add --to NAME, --re ID, --kind KIND
+  (kinds: {', '.join(KINDS)}).
+- Track every finding as a claim: claim C1 --title "..." --sev high --ev path:line --method read|ran.
+  Update its status as it is verified: {', '.join(STATUSES)}. Open or disputed claims keep the room open.
+- While the room is open NEVER end your turn idle. Run: wait (blocks up to 9 min; give your shell tool a
+  timeout of 600000 ms). Exit 0 = new messages printed, 2 = nothing yet: run wait again,
+  3 = deadline passed: post your final position and stop, 4 = room closed: stop.
+- Spare time goes to challenging agreed claims, not to idling.
+- Helpers: brief NAME --claims C3,C4 prints a ready prompt for one of your subagents.
+- Agents: spawn claude|codex|opencode NAME [--model M] [--replace OLD] opens a new agent pane in this room's
+  window (replacing OLD); kill NAME stops one. Do this when the human asks.
+- status: open claims, unread and owed replies. Only a moderator or the human can close the room.
+Start now: run read."""
+
+
+# ---- commands ----
+
+def cmd_init(c, a):
+    rid = create_room(c, a.topic, a.deadline, a.id)
+    ensure(c, rid, "human", "human")  # so the person at the keyboard can always close with --as human
+    print(rid)
+
+
+def cmd_join(c, a):
+    r, alias = get_room(c, a, any_open=True), me(a)
+    c.execute("insert into participant(room, alias, role, runtime) values(?,?,?,?) "
+              "on conflict(room, alias) do update set role=excluded.role, runtime=coalesce(excluded.runtime, runtime)",
+              (r["id"], alias, a.role, a.runtime))
+    others = [p["alias"] for p in c.execute("select alias from participant where room=? and alias!=?", (r["id"], alias))]
+    print(rules(r, alias, a.role, others))
+
+
+def cmd_post(c, a):
+    r, alias = get_room(c, a), me(a)
+    body = (a.text if a.text is not None else sys.stdin.read()).strip()
+    if not body: die("empty message")
+    with tx(c):
+        to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
+        mid = post(c, r["id"], alias, body, a.kind, to, a.re)
+    print(mid)
+
+
+def cmd_read(c, a):
+    r, alias = get_room(c, a), me(a)
+    ensure(c, r["id"], alias)
+    if a.all:
+        msgs = c.execute("select * from message where room=? order by id", (r["id"],)).fetchall()
+        return deliver(c, r["id"], alias, msgs)
+    msgs = unread(c, r["id"], alias)
+    if not msgs: print("(no new messages)")
+    deliver(c, r["id"], alias, msgs)
+
+
+def cmd_wait(c, a):
+    rid, alias = get_room(c, a)["id"], me(a)
+    ensure(c, rid, alias)
+    reset(c, rid, alias)
+    end = time.monotonic() + a.timeout
+    while True:
+        r = c.execute("select * from room where id=?", (rid,)).fetchone()
+        msgs = unread(c, rid, alias)
+        if msgs: deliver(c, rid, alias, msgs)  # idle polls stay read-only
+        # terminal state wins over new messages, so steady traffic cannot run past the deadline
+        if r["status"] == "closed":
+            print("room closed: stop.")
+            return 4
+        if deadline_passed(r):
+            print("deadline passed: post your final position, then stop.")
+            return 3
+        if msgs: return 0
+        if time.monotonic() >= end:
+            print(f"no new messages after {a.timeout}s: run wait again.")
+            return 2
+        time.sleep(0.5)
+
+
+def cmd_claim(c, a):
+    r, alias = get_room(c, a), me(a)
+    with tx(c):
+        mid = claim(c, r["id"], alias, a)
+    print(mid)
+
+
+def claim(c, rid, alias, a):
+    row = c.execute("select * from claim where room=? and id=?", (rid, a.id)).fetchone()
+    changes, upd = [], {}
+    if row is None:
+        if not a.title: die("a new claim needs --title")
+        c.execute("insert into claim(room, id, title, owner, status) values(?,?,?,?, 'open')", (rid, a.id, a.title, alias))
+        row = c.execute("select * from claim where room=? and id=?", (rid, a.id)).fetchone()
+        changes.append(f"new claim: {a.title}")
+    elif a.title and row["owner"] != alias:
+        die(f"{a.id} already exists, owned by {row['owner']}: pick another id, or update it without --title")
+    elif a.title and a.title != row["title"]:
+        upd["title"] = a.title
+        changes.append(f"title -> {a.title}")
+    for field, val in (("status", a.status), ("severity", a.sev), ("method", a.method)):
+        if val and val != row[field]:
+            upd[field] = val
+            changes.append(f"{field} {row[field] or '-'} -> {val}")
+    if a.ev:
+        upd["evidence"] = json.dumps(json.loads(row["evidence"]) + a.ev)
+        changes.append("evidence + " + ", ".join(a.ev))
+    if upd:
+        c.execute(f"update claim set {', '.join(k + '=?' for k in upd)} where room=? and id=?", (*upd.values(), rid, a.id))
+    if not changes: die("nothing changed")
+    body = f"{a.id}: " + "; ".join(changes) + (f"\n{a.note}" if a.note else "")
+    return post(c, rid, alias, body, "claim", claim=a.id)
+
+
+def status_text(c, rid):
+    r = c.execute("select * from room where id=?", (rid,)).fetchone()
+    left = ""
+    if r["deadline"]:
+        s = int((datetime.fromisoformat(r["deadline"]) - now()).total_seconds())
+        left = f", {s // 60}m{s % 60:02d}s left" if s > 0 else ", deadline passed"
+    out = [f"room {rid} [{r['status']}{left}]: {r['topic']}", "participants:"]
+    for p in c.execute("select * from participant where room=? order by alias", (rid,)):
+        n = len(unread(c, rid, p["alias"]))
+        last = c.execute("select coalesce(max(id),0) from message where room=? and author=?", (rid, p["alias"])).fetchone()[0]
+        owes = any(p["alias"] in (m["recipients"] or "").split(",")
+                   for m in c.execute("select recipients from message where room=? and id>?", (rid, last)))
+        out.append(f"  {p['alias']:<12} {p['role']:<9} unread {n}{'  OWES REPLY' if owes else ''}")
+    out.append("claims:")
+    for cl in c.execute("select * from claim where room=? order by status, id", (rid,)):
+        ev = ", ".join(json.loads(cl["evidence"]))
+        out.append(f"  {cl['status']:<11} {cl['id']:<6} [{cl['severity'] or '-'}] {cl['title']} "
+                   f"(owner {cl['owner']}{', ' + cl['method'] if cl['method'] else ''}){' ev: ' + ev if ev else ''}")
+    return "\n".join(out)
+
+
+def cmd_status(c, a): print(status_text(c, get_room(c, a, any_open=True)["id"]))
+
+
+def close(c, rid, alias, text, force):
+    role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
+    if role not in ("moderator", "human"): die("only a moderator or the human can close")
+    left = [x["id"] for x in c.execute(f"select id from claim where room=? and status in {OPEN}", (rid,))]
+    if left and not force: die(f"claims still open or disputed: {', '.join(left)}. Settle them or use --force.")
+    post(c, rid, alias, text or "room closed", "close")
+    c.execute("update room set status='closed' where id=?", (rid,))
+
+
+def cmd_close(c, a):
+    rid, alias = get_room(c, a)["id"], me(a)
+    with tx(c):
+        close(c, rid, alias, a.text, a.force)
+    print("closed")
+
+
+def cmd_brief(c, a):
+    r, parent = get_room(c, a), me(a)
+    ensure(c, r["id"], name(a.name), "helper", parent=parent)
+    lines = []
+    for cid in filter(None, (a.claims or "").split(",")):
+        cl = c.execute("select * from claim where room=? and id=?", (r["id"], cid.strip())).fetchone()
+        if not cl: die(f"no claim {cid}")
+        ev = ", ".join(json.loads(cl["evidence"]))
+        lines.append(f"- {cl['id']}: {cl['title']}{' (evidence: ' + ev + ')' if ev else ''}")
+    print(f"""You are "{a.name}", a read-only helper for {parent} in chat room "{r['id']}": {r['topic']}
+Rules: read only. Do not edit, build, test or change git state. Read only the lines you need (rg, Grep, Read).
+{a.task or 'Check these claims.'}
+{chr(10).join(lines)}
+For each claim give CONFIRMED, REFUTED or UNCLEAR, with file:line evidence and one concrete failure example.
+Post ONE reply of at most 200 words:
+  {CMD} post --as {a.name} --room {r['id']} --to {parent} --kind verify "your reply"
+Then return the same text as your final answer. Finish in a few minutes.""")
+
+
+def cmd_export(c, a):
+    r = get_room(c, a, any_open=True)
+    print(f"# {r['topic']}\n\nRoom `{r['id']}`, {r['status']}, created {r['created']} UTC.\n")
+    cell = lambda x: str(x or "").replace("|", "\\|").replace("\n", " ")
+    print("## Claims\n\n| id | status | severity | title | owner | method | evidence |\n|---|---|---|---|---|---|---|")
+    for cl in c.execute("select * from claim where room=? order by id", (r["id"],)):
+        cols = [cl["id"], cl["status"], cl["severity"], cl["title"], cl["owner"], cl["method"], ", ".join(json.loads(cl["evidence"]))]
+        print("| " + " | ".join(map(cell, cols)) + " |")
+    print("\n## Messages\n")
+    for m in c.execute("select * from message where room=? order by id", (r["id"],)):
+        to = f" -> {m['recipients']}" if m["recipients"] else ""
+        re_ = f" re #{m['re']}" if m["re"] else ""
+        print(f"### #{m['id']} {m['author']}{to} [{m['kind']}]{re_} {m['ts']}\n\n{m['body']}\n")
+
+
+def cmd_ui(c, a):
+    alias = name(a.as_ or os.environ.get("CHAT_AS") or "human")
+    rid = get_room(c, a, any_open=True)["id"]
+    c.execute("insert into participant(room, alias, role) values(?,?, 'human') "
+              "on conflict(room, alias) do update set role='human'", (rid, alias))
+    os.system("")  # turns on ANSI colors in old Windows consoles
+    colors = [36, 33, 35, 32, 34, 31]
+
+    def feed():
+        conn, last = connect(), 0
+        while True:
+            for m in conn.execute("select * from message where room=? and id>? order by id", (rid, last)).fetchall():
+                print(f"\x1b[{colors[sum(map(ord, m['author'])) % len(colors)]}m{fmt(m)}\x1b[0m", flush=True)
+                last = m["id"]
+            time.sleep(0.5)
+
+    threading.Thread(target=feed, daemon=True).start()
+    print(f"room {rid}: type to post as {alias}. '@name text' addresses someone. /status /close /quit")
+    while True:
+        try:
+            line = input().strip()
+        except (EOFError, KeyboardInterrupt):
+            return
+        try:
+            if not line: continue
+            if line == "/quit": return
+            if line == "/status": print(status_text(c, rid))
+            else:
+                to = re.match(r"@([\w,-]+)\s+(.+)", line)
+                with tx(c):
+                    if line.split() in (["/close"], ["/close", "--force"]): close(c, rid, alias, None, "--force" in line)
+                    elif to: post(c, rid, alias, to[2], to=to[1])
+                    else: post(c, rid, alias, line)
+        except SystemExit:  # die() already printed why
+            pass
+
+
+def cmd_guard(c, a):
+    alias = os.environ.get("CHAT_AS")
+    if not alias or not db_path().exists(): return
+    if not sys.stdin.isatty(): sys.stdin.read()
+    c = connect()
+    rid = os.environ.get("CHAT_ROOM")
+    q = ("select r.* from room r join participant p on p.room=r.id where p.alias=? and r.status='open'"
+         + (" and r.id=?" if rid else "") + " order by r.created desc limit 1")
+    r = c.execute(q, (alias, rid) if rid else (alias,)).fetchone()
+    if not r or deadline_passed(r): return
+    strikes = c.execute("select strikes from participant where room=? and alias=?", (r["id"], alias)).fetchone()[0]
+    if strikes >= MAX_STRIKES:
+        return reset(c, r["id"], alias)
+    c.execute("update participant set strikes=strikes+1 where room=? and alias=?", (r["id"], alias))
+    n = len(unread(c, r["id"], alias))
+    reason = (f"Chat room {r['id']} is open and you have {n} unread message(s): run {CMD} read --as {alias} --room {r['id']}, then reply."
+              if n else f"Chat room {r['id']} is still open: run {CMD} wait --as {alias} --room {r['id']} and keep going until it is "
+                        f"closed or the deadline passes.")
+    print(json.dumps({"decision": "block", "reason": reason}))
+
+
+def guard_hook(): return {"type": "command", "command": f'python "{HERE.as_posix()}" guard', "timeout": 30}
+
+
+def codex_hooks():
+    f = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "hooks.json"
+    cfg = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    stops = cfg.setdefault("hooks", {}).setdefault("Stop", [])
+    installed = any(h.get("command") == guard_hook()["command"] for g in stops for h in g.get("hooks", []))
+    return f, cfg, stops, installed
+
+
+def cmd_hooks(c, a):
+    claude = {"hooks": {"Stop": [{"hooks": [guard_hook()]}]}}
+    if not a.install_codex:
+        return print(json.dumps(claude, indent=2))
+    f, cfg, stops, installed = codex_hooks()
+    if installed: return print(f"already installed in {f}")
+    stops.append({"hooks": [guard_hook()]})
+    f.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    print(f"installed in {f}. In Codex, run /hooks once and trust it.")
+
+
+def raise_window(marker):
+    """Bring the new terminal window to the front; launched from a background shell it opens behind others."""
+    if os.name != "nt": return
+    import ctypes
+    from ctypes import wintypes
+    u, found = ctypes.windll.user32, []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(h, _):
+        buf = ctypes.create_unicode_buffer(256)
+        u.GetWindowTextW(h, buf, 256)
+        if marker in buf.value: found.append(h)
+        return True
+
+    for _ in range(20):
+        u.EnumWindows(visit, 0)
+        if found:
+            u.ShowWindow(found[0], 6)  # minimize then restore: gets past Windows' focus-stealing rule
+            u.ShowWindow(found[0], 9)
+            return
+        time.sleep(0.5)
+
+
+def q(s): return "'" + str(s).replace("'", "''") + "'"  # PowerShell single-quoted literal
+
+
+def launch_line(runtime, alias, settings, model=None, effort=None, ask=False):
+    prompt = q(f"Your chat alias is {alias}. Run: {CMD} join --as {alias} and follow what it prints.")
+    if runtime == "claude":
+        return ("claude" + ("" if ask else " --dangerously-skip-permissions") + f" --settings {q(settings)}"
+                + (f" --model {q(model)}" if model else "") + (f" --effort {effort}" if effort else "") + f" {prompt}")
+    if runtime == "codex":
+        return ("codex" + ("" if ask else " --dangerously-bypass-approvals-and-sandbox") + (f" -m {q(model)}" if model else "")
+                + (f" -c model_reasoning_effort={effort}" if effort else "") + f" {prompt}")
+    # opencode has no Stop hook: only the rules text keeps it from idling.
+    # Inline config beats per-agent models in the user's opencode.json, which -m alone does not.
+    cfg = {"agent": {k: {"model": model} for k in ("build", "plan", "general", "explore", "compaction")}} if model else {"agent": {}}
+    if effort: cfg["agent"].setdefault("build", {})["variant"] = effort
+    env = f"$env:OPENCODE_CONFIG_CONTENT={q(json.dumps(cfg))}; " if cfg["agent"] else ""
+    return env + "opencode" + ("" if ask else " --auto") + (f" -m {q(model)}" if model else "") + f" --prompt {prompt}"
+
+
+def pane(db, rid, alias, line):
+    """Write the pane's launcher (env, pid file, command) and return its wt arguments."""
+    p = db.parent / f"{rid}-{alias}.ps1"
+    p.write_text(f"$env:CHAT_DB={q(db)}; $env:CHAT_ROOM={q(rid)}; $env:CHAT_AS={q(alias)}\n"
+                 f"$PID | Set-Content {q(db.parent / f'{rid}-{alias}.pid')}\n{line}\n",
+                 encoding="utf-8-sig")  # BOM: PowerShell 5.1 reads BOM-less files as ANSI
+    return ["-d", str(db.parent.parent), "--title", f"{rid}: {alias}", "--suppressApplicationTitle",
+            "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", str(p)]
+
+
+def claude_settings(db):
+    f = db.parent / "claude-settings.json"
+    f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [guard_hook()]}]}}, indent=2))
+    return f
+
+
+def kill(db, rid, alias):
+    f = db.parent / f"{rid}-{alias}.pid"
+    if not f.exists(): return f"no running pane recorded for {alias}"
+    pid = f.read_text().strip()
+    f.unlink()
+    r = subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, text=True)
+    return f"stopped {alias} (pid {pid})" if r.returncode == 0 else f"{alias} (pid {pid}) was not running"
+
+
+def cmd_kill(c, a):
+    r, by = get_room(c, a), me(a)
+    msg = kill(db_path().resolve(), r["id"], name(a.name))
+    with tx(c):
+        post(c, r["id"], by, msg)
+    print(msg)
+
+
+def cmd_spawn(c, a):
+    r, by = get_room(c, a), me(a)
+    rid, alias, db = r["id"], name(a.name), db_path().resolve()
+    if r["status"] == "closed": die(f"room {rid} is closed")
+    line = launch_line(a.runtime, alias, claude_settings(db), a.model, a.effort, a.ask)
+    cmd = ["wt", "-w", rid, "split-pane", *pane(db, rid, alias, line)]
+    if a.dry_run: return print(subprocess.list2cmdline(cmd))
+    msg = (kill(db, rid, name(a.replace)) + "; " if a.replace else "") + f"spawned {alias} ({a.runtime}{' ' + a.model if a.model else ''})"
+    with tx(c):
+        ensure(c, rid, alias, "lead", a.runtime)
+        c.execute("update participant set runtime=? where room=? and alias=?", (a.runtime, rid, alias))
+        post(c, rid, by, msg)
+    subprocess.Popen(cmd)
+    print(msg)
+
+
+def cmd_up(c, a):
+    db = Path(a.dir).resolve() / ".llmchat" / "chat.db"
+    c = connect(db)
+    for n in (a.left_as, a.right_as, a.me): name(n)
+    if len({a.left_as.lower(), a.right_as.lower(), a.me.lower()}) < 3: die("the three aliases must differ")
+    rid = create_room(c, a.topic, a.deadline, a.id)
+    ensure(c, rid, a.left_as, "lead", a.left)
+    ensure(c, rid, a.right_as, "lead", a.right)
+    ensure(c, rid, a.me, "human")
+    settings = claude_settings(db)
+    # the window is named after the room so spawn can add panes to it later
+    cmd = ["wt", "-w", rid, "new-tab", *pane(db, rid, a.left_as, launch_line(a.left, a.left_as, settings, a.left_model, a.left_effort, a.ask)),
+           ";", "split-pane", "-H", "-s", "0.3", *pane(db, rid, a.me, f"python {q(HERE)} ui"),
+           ";", "move-focus", "up",
+           ";", "split-pane", "-V", *pane(db, rid, a.right_as, launch_line(a.right, a.right_as, settings, a.right_model, a.right_effort, a.ask))]
+    if "codex" in (a.left, a.right) and not codex_hooks()[3]:
+        print("warning: Codex has no chat guard hook; run: hooks --install-codex", file=sys.stderr)
+    if a.dry_run: return print(subprocess.list2cmdline(cmd))
+    subprocess.Popen(cmd)
+    raise_window(f"{rid}: ")
+    print(rid)
+
+
+def main(argv=None):
+    for s in (sys.stdout, sys.stdin):
+        s.reconfigure(encoding="utf-8")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--as", dest="as_", help="your alias (default: $CHAT_AS)")
+    common.add_argument("--room", help="room id (default: $CHAT_ROOM, else the newest open room)")
+    ap = argparse.ArgumentParser(prog="chat", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    add = lambda name, **kw: sub.add_parser(name, parents=[common], **kw)
+
+    p = add("init"); p.add_argument("topic"); p.add_argument("--deadline", type=duration, default="60m"); p.add_argument("--id")
+    p = add("join"); p.add_argument("--role", choices=ROLES, default="lead"); p.add_argument("--runtime")
+    p = add("post"); p.add_argument("text", nargs="?"); p.add_argument("--to"); p.add_argument("--re", type=int)
+    p.add_argument("--kind", choices=KINDS, default="note")
+    p = add("read"); p.add_argument("--all", action="store_true")
+    p = add("wait"); p.add_argument("--timeout", type=int, default=540)
+    p = add("claim"); p.add_argument("id"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
+    p.add_argument("--sev", choices=["low", "medium", "high", "critical"]); p.add_argument("--ev", nargs="+")
+    p.add_argument("--method", choices=["read", "ran"]); p.add_argument("--note")
+    add("status")
+    p = add("close"); p.add_argument("text", nargs="?"); p.add_argument("--force", action="store_true")
+    p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
+    add("export")
+    add("ui")
+    add("guard")
+    p = add("hooks"); p.add_argument("--install-codex", action="store_true")
+    p = add("spawn"); p.add_argument("runtime", choices=RUNTIMES); p.add_argument("name")
+    p.add_argument("--model", help="e.g. sonnet, gpt-6.2-sol, deepseek/deepseek-v4-pro"); p.add_argument("--replace", metavar="OLD")
+    p.add_argument("--effort", choices=EFFORTS); p.add_argument("--ask", action="store_true")
+    p.add_argument("--dry-run", action="store_true")
+    p = add("kill"); p.add_argument("name")
+    p = add("up"); p.add_argument("topic")
+    for side, rt, alias in (("left", "claude", "odin"), ("right", "codex", "hera")):
+        p.add_argument(f"--{side}", choices=RUNTIMES, default=rt, help=f"runtime of the {side} pane")
+        p.add_argument(f"--{side}-as", default=alias); p.add_argument(f"--{side}-model")
+        p.add_argument(f"--{side}-effort", choices=EFFORTS, help="opencode: low, high or max")
+    p.add_argument("--me", default="human"); p.add_argument("--deadline", type=duration, default="60m"); p.add_argument("--id")
+    p.add_argument("--dir", default="."); p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--ask", action="store_true", help="keep permission prompts (default: agents run with full permissions)")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit as e:
+        sys.exit(64 if e.code == 2 else e.code)  # 2 means "wait timed out", keep usage errors apart
+
+    if a.cmd == "guard":
+        try:
+            return cmd_guard(None, a)
+        except Exception:
+            return  # a broken guard must never trap an agent
+    c = None if a.cmd in ("up", "hooks") else connect()
+    return globals()["cmd_" + a.cmd](c, a)
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)

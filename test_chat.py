@@ -1,0 +1,190 @@
+"""Self-check for chat.py: python test_chat.py"""
+import json, os, re, subprocess, sys, tempfile, time
+from pathlib import Path
+
+CHAT = str(Path(__file__).with_name("chat.py"))
+ENV = dict(os.environ, CHAT_DB=str(Path(tempfile.mkdtemp()) / ".llmchat" / "chat.db"), PYTHONUTF8="1")
+ENV.pop("CHAT_AS", None); ENV.pop("CHAT_ROOM", None)
+
+
+def run(*args, who=None, stdin="", cwd=None, **env):
+    e = dict(ENV, **env)
+    if who: e["CHAT_AS"] = who
+    p = subprocess.run([sys.executable, CHAT, *args], input=stdin, capture_output=True, text=True, encoding="utf-8",
+                       env=e, cwd=cwd)
+    return p.returncode, p.stdout + p.stderr
+
+
+def spawn(*args, who):
+    return subprocess.Popen([sys.executable, CHAT, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            encoding="utf-8", env=dict(ENV, CHAT_AS=who))
+
+
+def history(room):
+    out = run("read", "--all", "--room", room, who="obs")[1]
+    return {int(i): (kind, body) for i, kind, body in re.findall(r"^#(\d+) .*\[(\w+)\].*\n(.*)", out, re.M)}
+
+
+def test_concurrent():
+    run("init", "conc", "--id", "conc")
+    ps = [spawn("post", f"payload-{i}", "--room", "conc", who=f"w{i}") for i in range(8)]
+    res = [(p.wait(timeout=60), p.stdout.read().strip()) for p in ps]
+    assert all(rc == 0 for rc, _ in res) and len({o for _, o in res}) == 8, res
+    h = history("conc")
+    assert all(h[int(o)][1] == f"payload-{i}" for i, (_, o) in enumerate(res)), (res, h)
+    assert sorted(b for _, b in h.values()) == [f"payload-{i}" for i in range(8)], h
+
+    # post/close race: close is atomic with the status check in post
+    run("init", "race", "--id", "race")
+    run("join", "--role", "moderator", "--room", "race", who="mod")
+    ps = []
+    for i in range(6):
+        if i == 3: closer = spawn("close", "--room", "race", who="mod")
+        ps.append(spawn("post", f"racer-{i}", "--room", "race", who=f"r{i}"))
+    assert (closer.wait(timeout=60), closer.stdout.read()) == (0, "closed\n")
+    res = [(p.wait(timeout=60), p.stdout.read()) for p in ps]
+    rc, out = run("post", "after-close", "--room", "race", who="late")
+    assert rc == 1 and "is closed" in out, out
+    h = history("race")
+    closes = [i for i, (k, _) in h.items() if k == "close"]
+    assert len(closes) == 1 and max(h) == closes[0], h
+    bodies = [b for _, b in h.values()]
+    assert "after-close" not in bodies, h
+    for i, (rc, o) in enumerate(res):
+        if rc == 0: assert h[int(o)][1] == f"racer-{i}" and int(o) < closes[0], (i, o, h)
+        else: assert rc == 1 and "is closed" in o and f"racer-{i}" not in bodies, (i, rc, o, h)
+
+
+def test_cursors():
+    run("init", "cursors", "--id", "cur")
+    for w in ("a", "b", "c"): run("join", "--room", "cur", who=w)
+    run("post", "from-a", "--room", "cur", who="a")
+    run("post", "to-c", "--to", "c", "--room", "cur", who="b")
+    out = run("read", "--room", "cur", who="a")[1]
+    assert "to-c" in out and "from-a" not in out, out  # own posts skipped, addressed posts visible to all
+    out = run("read", "--room", "cur", who="b")[1]
+    assert "from-a" in out and "to-c" not in out, out
+    out = run("read", "--room", "cur", who="c")[1]
+    assert "from-a" in out and "b -> c" in out, out
+    assert all(run("read", "--room", "cur", who=w)[1].strip() == "(no new messages)" for w in "abc")
+    run("post", "fresh", "--room", "cur", who="b")
+    out = run("read", "--all", "--room", "cur", who="a")[1]
+    assert "from-a" in out and "to-c" in out and "fresh" in out, out
+    assert run("read", "--room", "cur", who="a")[1].strip() == "(no new messages)"
+    run("post", "later", "--room", "cur", who="c")
+    out = run("read", "--room", "cur", who="a")[1]
+    assert "later" in out and "to-c" not in out, out
+
+
+def test_resolution():
+    db = str(Path(tempfile.mkdtemp()) / "x.db")
+    for r in ("r1", "r2"): run("init", r, "--id", r, CHAT_DB=db)
+    for r in ("r1", "r2"): run("join", "--room", r, who="x", CHAT_DB=db)
+    run("init", "r3", "--id", "r3", CHAT_DB=db)  # newer, but x never joined it
+    run("init", "r4", "--id", "r4", CHAT_DB=db)
+    run("join", "--room", "r4", who="x", CHAT_DB=db)
+    assert run("close", "--room", "r4", who="human", CHAT_DB=db) == (0, "closed\n")  # newest joined, but closed
+    run("post", "auto", who="x", CHAT_DB=db)
+    run("post", "env", who="x", CHAT_DB=db, CHAT_ROOM="r1")
+    run("post", "flag", "--room", "r2", who="x", CHAT_DB=db, CHAT_ROOM="r1")
+    r1 = run("read", "--all", "--room", "r1", who="y", CHAT_DB=db)[1].splitlines()
+    r2 = run("read", "--all", "--room", "r2", who="y", CHAT_DB=db)[1].splitlines()
+    assert "env" in r1 and "auto" not in r1 and "flag" not in r1, r1
+    assert "auto" in r2 and "flag" in r2 and "env" not in r2, r2
+    rc, out = run("post", "x", "--room", "nope", who="x", CHAT_DB=db)
+    assert rc == 1 and "no room nope" in out, out
+    assert "no room r1" in run("read", "--room", "r1", who="y")[1]  # default CHAT_DB never saw r1
+    root = Path(tempfile.mkdtemp())
+    nested = root / "a" / "b"
+    nested.mkdir(parents=True)
+    run("init", "anc", "--id", "anc", CHAT_DB="", cwd=root)
+    rc, out = run("post", "deep", "--room", "anc", who="z", CHAT_DB="", cwd=nested)
+    assert rc == 0 and (root / ".llmchat" / "chat.db").is_file() and not (nested / ".llmchat").exists(), out
+
+
+def main():
+    rc, room = run("init", "PR 70 review", "--deadline", "30m")
+    room = room.strip()
+    assert rc == 0 and room == "pr-70-review", room
+    for who in ("odin", "hera"):
+        rc, out = run("join", who=who)
+        assert rc == 0 and "NEVER end your turn idle" in out, out
+
+    # wait wakes up on a new message, no polling by the agent
+    w = subprocess.Popen([sys.executable, CHAT, "wait", "--timeout", "20"], stdout=subprocess.PIPE, text=True,
+                         encoding="utf-8", env=dict(ENV, CHAT_AS="hera"))
+    time.sleep(1.5)
+    t = time.monotonic()
+    run("post", "--to", "hera", "--kind", "position", who="odin", stdin="naïve → check ✓\n")
+    out, _ = w.communicate(timeout=10)
+    assert w.returncode == 0 and "naïve → check ✓" in out and "odin -> hera [position]" in out, out
+    assert time.monotonic() - t < 3
+
+    assert run("wait", "--timeout", "1", who="hera")[0] == 2
+    assert "OWES REPLY" in run("status")[1]
+
+    # guard: no alias -> silent allow; unread -> block with read; else block with wait; 3 strikes -> allow
+    assert run("guard", stdin="{}") == (0, "")
+    run("post", "hi hera", who="odin")
+    rc, out = run("guard", who="hera", stdin="{}")
+    assert rc == 0 and json.loads(out)["decision"] == "block" and "unread" in out, out
+    run("read", who="hera")
+    blocks = [run("guard", who="hera", stdin="{}")[1] for _ in range(4)]
+    assert all('"block"' in b and " wait " in b for b in blocks[:3]) and blocks[3] == "", blocks
+    assert '"block"' in run("guard", who="hera", stdin="{}")[1]  # strikes reset after allowing
+
+    # claims gate closing
+    run("claim", "C1", "--title", "culling inverted", "--sev", "high", "--ev", "a.cpp:10", "--method", "read", who="odin")
+    assert "already exists, owned by odin" in run("claim", "C1", "--title", "other finding", who="hera")[1]
+    run("claim", "C1", "--status", "disputed", "--ev", "b.cpp:2", who="hera")
+    assert "disputed" in run("status")[1] and "a.cpp:10, b.cpp:2" in run("status")[1]
+    run("join", "--role", "moderator", who="zeus")
+    assert "only a moderator" in run("close", "--force", who="odin")[1]
+    run("init", "unrelated", "--id", "other")  # a closed room must not hand its agents over to this one
+    rc, out = run("close", who="zeus")
+    assert rc == 1 and "C1" in out, out
+    run("claim", "C1", "--status", "agreed", who="odin")
+    assert run("close", "done", who="zeus") == (0, "closed\n")
+    run("init", "human can close", "--id", "hc")
+    assert run("close", "--room", "hc", who="human") == (0, "closed\n")
+    rc, out = run("wait", who="hera")
+    assert rc == 4 and "[close]" in out, out  # final batch comes with the terminal code
+    assert run("wait", who="hera")[0] == 4
+    assert "is closed" in run("post", "late", who="odin")[1]
+    assert "is closed" in run("claim", "C1", "--status", "open", who="odin")[1]
+    assert run("guard", who="hera", stdin="{}") == (0, "")
+
+    # deadline passed -> wait 3, guard allows
+    run("init", "short", "--deadline", "1s", "--id", "short")
+    run("join", who="odin", CHAT_ROOM="short")
+    time.sleep(1.2)
+    run("post", "still talking", who="odin", CHAT_ROOM="short")
+    rc, out = run("wait", who="hera", CHAT_ROOM="short")
+    assert rc == 3 and "still talking" in out, out  # traffic cannot outrun the deadline
+    assert run("guard", who="hera", stdin="{}", CHAT_ROOM="short") == (0, "")
+
+    assert run("init", "x", "--deadline", "0s")[0] == 64  # usage errors must not look like a wait timeout
+    assert "bad alias" in run("post", "x", "--room", "short", who="../evil")[1]
+    rc, out = run("export", "--room", room)
+    assert "| C1 | agreed | high | culling inverted | odin | read |" in out and "naïve" in out, out
+    rc, out = run("brief", "freya", "--claims", "C1", "--room", room, who="odin")
+    assert 'You are "freya"' in out and "C1: culling inverted" in out, out
+    home = Path(tempfile.mkdtemp())
+    assert "installed in" in run("hooks", "--install-codex", CODEX_HOME=str(home))[1]
+    assert "already installed" in run("hooks", "--install-codex", CODEX_HOME=str(home))[1]
+    rc, out = run("up", "smoke", "--dir", str(home), "--dry-run", CODEX_HOME=str(home))
+    assert rc == 0 and "warning" not in out and "wt -w smoke new-tab" in out, out
+    sdb = dict(CHAT_DB=str(home / ".llmchat" / "chat.db"), CHAT_ROOM="smoke")
+    rc, out = run("spawn", "opencode", "hera2", "--model", "deepseek/deepseek-v4-pro", "--dry-run", who="odin", **sdb)
+    assert rc == 0 and "wt -w smoke split-pane" in out, out
+    ps1 = (home / ".llmchat" / "smoke-hera2.ps1").read_text(encoding="utf-8-sig")
+    assert "opencode --auto -m 'deepseek/deepseek-v4-pro' --prompt" in ps1 and "smoke-hera2.pid" in ps1, ps1
+    assert "no running pane recorded" in run("kill", "hera2", who="odin", **sdb)[1]
+    test_concurrent()
+    test_cursors()
+    test_resolution()
+    print("ok")
+
+
+if __name__ == "__main__":
+    main()
