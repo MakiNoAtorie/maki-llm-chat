@@ -167,7 +167,8 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
   position and stop, 4 = room closed: stop. wait --mine: wake only on --to you or human messages.
 - Spare time: challenge agreed claims.
-- brief NAME --claims C1,C2: helper prompt. spawn|kill claude|codex|opencode NAME: only when the human asks.
+- brief NAME --claims C1,C2: helper prompt. run claude|codex|opencode NAME --task T: headless worker,
+  posts its result to you. spawn|kill claude|codex|opencode NAME: only when the human asks.
 - status: claims, unread, owed replies. Only a moderator or the human can close the room.
 Start: run read."""
 
