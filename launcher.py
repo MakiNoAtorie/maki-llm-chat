@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """llm-chat: pick agents with checkboxes and open one pane each, plus the chat pane, in the current folder."""
-import argparse, json, os, subprocess, sys
+import argparse, json, os, re, subprocess, sys
 from pathlib import Path
 
 import chat
@@ -77,12 +77,16 @@ def command(db, rid, chosen, settings, ask=False):
 
 
 def launch(chosen, folder=".", deadline="8h", ask=False, dry_run=False):
-    if not any(x.get("role") != "moderator" for x in chosen): chat.die("tick at least one agent")
-    db = Path(folder).resolve() / ".llmchat" / "chat.db"
+    roles = [x.get("role") for x in chosen]
+    if roles.count("moderator") == len(roles): chat.die("tick at least one agent")
+    if roles.count("moderator") > 1: chat.die("tick at most one moderator")
+    folder = Path(folder).resolve()
+    db = folder / ".llmchat" / "chat.db"
     c = chat.connect(db)
-    rid = chat.create_room(c, TOPIC, chat.duration(deadline), "chat")
+    # wt -w names a window globally: the folder name keeps two projects' rooms apart
+    rid = chat.create_room(c, TOPIC, chat.duration(deadline), re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-")[:24] or "chat")
     chat.ensure(c, rid, "human", "human")
-    names = iter(n for n in NAMES)
+    names = iter(NAMES)
     for x in chosen:
         x["alias"] = "zeus" if x.get("role") == "moderator" else next(names)
         chat.ensure(c, rid, x["alias"], x.get("role", "lead"), x["runtime"])

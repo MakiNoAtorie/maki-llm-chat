@@ -23,18 +23,31 @@ def test_command():
         launcher.launch(chosen, d, dry_run=True)
     cmd = out.getvalue()
     assert [x["alias"] for x in chosen] == ["odin", "hera", "thor", "zeus"]
-    for a in ("odin", "hera", "thor", "zeus", "human"): assert f"chat: {a}" in cmd, a
+    rid = d.rsplit("\\", 1)[-1].lower().replace("_", "-")
+    for a in ("odin", "hera", "thor", "zeus", "human"): assert f"{rid}: {a}" in cmd, (a, rid, cmd)
     assert "-s 0.667" in cmd and "-s 0.500" in cmd, cmd  # three agents, equal widths
-    zeus = open(f"{d}/.llmchat/chat-zeus.ps1", encoding="utf-8-sig").read()
+    zeus = open(f"{d}/.llmchat/{rid}-zeus.ps1", encoding="utf-8-sig").read()
     assert "--role moderator" in zeus and "--model 'haiku'" in zeus, zeus
 
 
-def test_no_agent():
-    try:
-        launcher.launch([dict(launcher.DEFAULTS[-1])], tempfile.mkdtemp(), dry_run=True)
-    except SystemExit:
-        return
-    raise AssertionError("a moderator alone must be refused")
+def test_two_folders():
+    ids = []
+    for _ in range(2):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            launcher.launch(items()[:1], tempfile.mkdtemp(), dry_run=True)
+        ids.append(out.getvalue().split(" -w ")[1].split()[0])
+    assert ids[0] != ids[1], ids
+
+
+def test_refused():
+    mod = dict(launcher.DEFAULTS[-1])
+    for chosen in ([mod], [items()[0], mod, dict(mod)]):
+        try:
+            launcher.launch(chosen, tempfile.mkdtemp(), dry_run=True)
+        except SystemExit:
+            continue
+        raise AssertionError(f"must be refused: {chosen}")
 
 
 if __name__ == "__main__":
