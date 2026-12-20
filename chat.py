@@ -223,9 +223,8 @@ def wait_loop(c, rid, alias, timeout, mine=False):
     while True:
         r = c.execute("select * from room where id=?", (rid,)).fetchone()
         msgs = unread(c, rid, alias)
-        if mine and msgs:
-            msgs = [m for m in msgs
-                    if alias in (m["recipients"] or "").split(",") or m["author"] == "human"]
+        if mine and not any(alias in (m["recipients"] or "").split(",") or m["author"] == "human" for m in msgs):
+            msgs = []  # --mine filters the wake, not the delivery: on a ping, deliver everything unread
         if msgs: deliver(c, rid, alias, msgs)  # idle polls stay read-only
         # terminal state wins over new messages, so steady traffic cannot run past the deadline
         if r["status"] == "closed":
