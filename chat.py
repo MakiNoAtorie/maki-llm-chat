@@ -155,24 +155,21 @@ def create_room(c, topic, deadline=None, rid=None):
 
 
 def rules(r, alias, role, others):
-    dl = f"Deadline {r['deadline']} UTC (now {iso(now())})." if r["deadline"] else "No deadline."
+    dl = f"Deadline {r['deadline'].replace('T', ' ').replace('+00:00', '')} UTC." if r["deadline"] else "No deadline."
     return f"""You are "{alias}" ({role}) in chat room "{r['id']}": {r['topic']}
-{dl} Others in the room: {', '.join(others) or 'nobody yet'}.
-Chat command: {CMD} <subcommand> --as {alias} --room {r['id']}   (always pass both)
+{dl} Others: {', '.join(others) or 'nobody yet'}.
+Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
-- read: print unread messages. post "text" (or pipe the body on stdin): add --to NAME, --re ID, --kind KIND
-  (kinds: {', '.join(KINDS)}).
-- Track every finding as a claim: claim C1 --title "..." --sev high --ev path:line --method read|ran.
-  Update its status as it is verified: {', '.join(STATUSES)}. Open or disputed claims keep the room open.
-- While the room is open NEVER end your turn idle. Run: wait (blocks up to 9 min; give your shell tool a
-  timeout of 600000 ms). Exit 0 = new messages printed, 2 = nothing yet: run wait again,
-  3 = deadline passed: post your final position and stop, 4 = room closed: stop.
-- Spare time goes to challenging agreed claims, not to idling.
-- Helpers: brief NAME --claims C3,C4 prints a ready prompt for one of your subagents.
-- Agents: spawn claude|codex|opencode NAME [--model M] [--replace OLD] opens a new agent pane in this room's
-  window (replacing OLD); kill NAME stops one. Do this when the human asks.
-- status: open claims, unread and owed replies. Only a moderator or the human can close the room.
-Start now: run read."""
+- read: unread messages. post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}]
+- claim C1 --title "..." --sev high --ev path:line --method read|ran. Statuses: {', '.join(STATUSES)}.
+  Open or disputed claims keep the room open.
+- NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
+  Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
+  position and stop, 4 = room closed: stop.
+- Spare time: challenge agreed claims.
+- brief NAME --claims C1,C2: helper prompt. spawn|kill claude|codex|opencode NAME: only when the human asks.
+- status: claims, unread, owed replies. Only a moderator or the human can close the room.
+Start: run read."""
 
 
 # ---- commands ----
@@ -282,7 +279,7 @@ def status_text(c, rid):
         last = c.execute("select coalesce(max(id),0) from message where room=? and author=?", (rid, p["alias"])).fetchone()[0]
         owes = any(p["alias"] in (m["recipients"] or "").split(",")
                    for m in c.execute("select recipients from message where room=? and id>?", (rid, last)))
-        out.append(f"  {p['alias']:<12} {p['role']:<9} unread {n}{'  OWES REPLY' if owes else ''}")
+        out.append(f"  {p['alias']} {p['role']} unread {n}{' OWES REPLY' if owes else ''}")
     out.append("claims:")
     for cl in c.execute("select * from claim where room=? order by status, id", (rid,)):
         ev = ", ".join(json.loads(cl["evidence"]))
