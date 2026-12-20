@@ -185,12 +185,14 @@ def main():
     # moderator: up --mod adds a pane that joins with the moderator role, and join prints the duties
     rc, out = run("up", "modded", "--dir", str(home), "--mod", "claude", "--mod-model", "haiku", "--dry-run", CODEX_HOME=str(home))
     assert rc == 0 and "modded: zeus" in out, out
-    # layout: only focus-pane by id; move-focus ran before wt laid out panes and stacked agents in the bottom row
-    assert "move-focus" not in out and out.index("focus-pane -t 0") < out.index("modded: hera"), out
+    # layout by tree order only: pane ids restart only in a new window, up/left need positions wt lacks yet
+    assert "focus-pane" not in out and "move-focus up" not in out and "move-focus left" not in out, out
+    assert out.index("move-focus first") < out.index("modded: hera"), out
     ps1 = (home / ".llmchat" / "modded-zeus.ps1").read_text(encoding="utf-8-sig")
     assert "--model 'haiku'" in ps1 and "join --as zeus --role moderator" in ps1, ps1
     # chat area: a read-only feed, then the input pane (PSReadLine) split off it last, so it ends up focused
-    assert out.index("modded: human\"") < out.rindex("focus-pane -t 1") < out.index("modded: human-input"), out
+    assert out.index("modded: human\"") < out.index("modded: human-input") < out.index("modded: hera"), out
+    assert out.rstrip().endswith("move-focus nextInOrder"), out  # ends on the input pane
     assert "ui --feed" in (home / ".llmchat" / "modded-human.ps1").read_text(encoding="utf-8-sig")
     inp = (home / ".llmchat" / "modded-human-input.ps1").read_text(encoding="utf-8-sig")
     assert "PSConsoleHostReadLine" in inp and "GetImage()" in inp and " send" in inp and "CHAT_AS='human'" in inp, inp

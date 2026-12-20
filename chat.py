@@ -821,20 +821,22 @@ def window_cmd(db, rid, agents, mod=None, ask=False, me="human", ap=None):
     split = lambda d, k, x: [";", "split-pane", d, "-s", f"{k / (k + 1):.3f}", *ap(x)]  # new pane takes k/(k+1): equal parts
     cmd = ["wt", "-w", rid, "new-tab", *ap(agents[0]),
            ";", "split-pane", "-H", "-s", "0.35", *pane(db, rid, me, f"python {q(HERE)} ui --feed")]
-    if mod: cmd += [";", "split-pane", "-V", "-s", "0.45", *ap(mod)]
+    if mod: cmd += [";", "split-pane", "-V", "-s", "0.45", *ap(mod), ";", "move-focus", "first", ";", "move-focus", "nextInOrder"]  # back to the chat feed (previousInOrder does nothing)
+    # 0.4: wt silently drops a split smaller than about 3 rows, and 0.25 of a default window was
+    cmd += [";", "split-pane", "-H", "-s", "0.4", *pane(db, rid, me, input_pane(db), part="-input")]
     n = len(agents); rows = -(-n // 5)
     sizes = [n // rows + (r < n % rows) for r in range(rows)]
     starts = [sum(sizes[:r]) for r in range(rows)]
-    # focus by pane id (ids count up from 0 in creation order): move-focus needs positions wt has not laid out yet
-    cmd += [";", "focus-pane", "-t", "0"]
+    # Panes are reached by tree order (first, nextInOrder): ids only start at 0 in a new window, not in a new tab,
+    # and up/left need positions wt has not laid out yet. Each row start splits off the one above it, so with
+    # rows still unfilled the order is agent 0, row 1 start, row 2 start, ...; rows fill from the bottom up.
+    cmd += [";", "move-focus", "first"]
     for r in range(1, rows): cmd += split("-H", rows - r, agents[starts[r]])
-    ids = [0, *range(2 + bool(mod), 1 + bool(mod) + rows)]
-    for r in range(rows):
-        if rows > 1: cmd += [";", "focus-pane", "-t", str(ids[r])]
+    for r in reversed(range(rows)):
+        if r < rows - 1: cmd += [";", "move-focus", "first"] + [";", "move-focus", "nextInOrder"] * r
         for j in range(1, sizes[r]): cmd += split("-V", sizes[r] - j, agents[starts[r] + j])
-    # input pane last, so the agent pane ids above stay as they are; it ends up focused.
-    # 0.4: wt silently drops a split smaller than about 3 rows, and 0.25 of a default window was
-    return cmd + [";", "focus-pane", "-t", "1", ";", "split-pane", "-H", "-s", "0.4", *pane(db, rid, me, input_pane(db), part="-input")]
+    # leave the input pane focused: in tree order it comes right after the agents and the chat feed
+    return cmd + [";", "move-focus", "first"] + [";", "move-focus", "nextInOrder"] * (n + 1)
 
 
 def cmd_up(c, a):

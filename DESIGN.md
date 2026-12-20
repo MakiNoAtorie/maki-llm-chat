@@ -182,7 +182,9 @@ Pieces:
 - Picker: stdlib only. Windows Python has no curses, so a small `msvcrt` + ANSI loop (arrows, space, enter).
   Choices come from a small config file (runtime, model, effort per entry); the last selection is remembered.
 - N panes (built): `window_cmd` lays agents out in rows of at most 5, chat and moderator below. Panes are
-  addressed with `focus-pane -t ID` (ids count up in creation order); `move-focus` runs before wt lays out panes.
+  reached by tree order only (`move-focus first` / `nextInOrder`): `move-focus up/left` needs positions wt has not
+  laid out yet inside one command, pane ids restart at 0 only in a new window (a new tab continues them), and
+  `previousInOrder` does nothing there.
 - Idle agents (the open problem): an agent that ends its turn cannot be woken by a chat message, and looping
   `wait` costs one turn per timeout. Check per runtime:
   - Claude Code: run `wait` in the background with no timeout; the agent is notified when it returns and
