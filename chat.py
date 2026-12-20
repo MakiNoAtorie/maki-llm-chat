@@ -9,6 +9,7 @@ HERE = Path(__file__).resolve()
 CMD = f"python '{HERE.as_posix()}'"  # single quotes work in both bash and PowerShell
 KINDS = ["note", "position", "verify", "split", "draft", "plan", "final", "coverage", "claim", "close"]
 ROLES = ["lead", "helper", "moderator", "human"]
+TITLE_MAX = 100
 STATUSES = ["open", "agreed", "disputed", "dropped", "conditional", "unverified"]
 OPEN = ("open", "disputed")
 MAX_STRIKES = 3
@@ -199,7 +200,8 @@ def rules(r, alias, role, others, planner=None):
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
 - read [--max N | --all | --id N]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads one). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
-- claim C1 --title "..." --sev high --ev path:line --method read|ran. Statuses: {', '.join(STATUSES)}.
+- claim [ID] --title "..." (max {TITLE_MAX} chars; detail in --note) --sev high --ev path:line --method read|ran. ID is optional:
+  you get a fresh one, printed. Statuses: {', '.join(STATUSES)}. agreed needs --method ran (a test or command ran); the agent who opened the finding agrees it.
   Open or disputed claims keep the room open.{plan}
 - Before editing a file, announce it: post --kind split "I own path/a.py"; post "release" in a split when
   done. status lists held files: never edit a file someone else holds.
@@ -318,24 +320,38 @@ def _wait(c, rid, alias, timeout, mine, beat):
 def cmd_claim(c, a):
     r, alias = get_room(c, a), me(a)
     with tx(c):
-        mid = claim(c, r["id"], alias, a)
-    print(mid)
+        mid, cid = claim(c, r["id"], alias, a)
+    print(f"{cid} #{mid}")
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
 
+def next_claim_id(c, rid):
+    n = max([int(m.group(1)) for r in c.execute("select id from claim where room=?", (rid,)) if (m := re.search(r"(\d+)$", r["id"]))] or [0])
+    return f"C{n + 1}"
+
+
 def claim(c, rid, alias, a):
-    row = c.execute("select * from claim where room=? and id=?", (rid, a.id)).fetchone()
+    """Returns (message id, claim id). A missing, 'new' or foreign-owned id with --title gets a fresh id."""
+    cid = a.id
+    row = c.execute("select * from claim where room=? and id=?", (rid, cid)).fetchone() if cid and cid != "new" else None
     changes, upd = [], {}
+    fresh = not cid or cid == "new"
+    if a.title and len(a.title) > TITLE_MAX: die(f"--title is {len(a.title)} chars (max {TITLE_MAX}): keep it short, put detail in --note")
+    if row is not None and a.title and row["owner"] != alias:
+        changes.append(f"{cid} is owned by {row['owner']}, new id")
+        row, fresh = None, True
     if row is None:
-        if not a.title: die("a new claim needs --title")
-        c.execute("insert into claim(room, id, title, owner, status) values(?,?,?,?, 'open')", (rid, a.id, a.title, alias))
-        row = c.execute("select * from claim where room=? and id=?", (rid, a.id)).fetchone()
+        if not a.title: die(f"claim {cid}: unknown id; a new claim needs --title")
+        if fresh: cid = next_claim_id(c, rid)
+        c.execute("insert into claim(room, id, title, owner, status) values(?,?,?,?, 'open')", (rid, cid, a.title, alias))
+        row = c.execute("select * from claim where room=? and id=?", (rid, cid)).fetchone()
         changes.append(f"new: {a.title}")
-    elif a.title and row["owner"] != alias:
-        die(f"{a.id} already exists, owned by {row['owner']}: pick another id, or update it without --title")
     elif a.title and a.title != row["title"]:
         upd["title"] = a.title
         changes.append(f"title={a.title}")
+    if a.status == "agreed" and row["status"] != "agreed":
+        if (a.method or row["method"]) != "ran":
+            die(f"{cid}: agreed needs a run: pass --method ran once a test ran")
     for field, val in (("status", a.status), ("severity", a.sev), ("method", a.method)):
         if val and val != row[field]:
             upd[field] = val
@@ -344,10 +360,10 @@ def claim(c, rid, alias, a):
         upd["evidence"] = json.dumps(json.loads(row["evidence"]) + a.ev)
         changes.append("ev+" + ", ".join(a.ev))
     if upd:
-        c.execute(f"update claim set {', '.join(k + '=?' for k in upd)} where room=? and id=?", (*upd.values(), rid, a.id))
+        c.execute(f"update claim set {', '.join(k + '=?' for k in upd)} where room=? and id=?", (*upd.values(), rid, cid))
     if not changes: die("nothing changed")
-    body = a.id + ": " + ", ".join(changes) + (f"\n{a.note}" if a.note else "")
-    return post(c, rid, alias, body, "claim", claim=a.id)
+    body = cid + ": " + ", ".join(changes) + (f"\n{a.note}" if a.note else "")
+    return post(c, rid, alias, body, "claim", claim=cid), cid
 
 
 RELEASE = re.compile(r"^\s*release\b", re.I)  # only a leading 'release' frees files: 'release notes' must not
@@ -937,7 +953,7 @@ def main(argv=None):
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
     p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0); p.add_argument("--id", type=int)
     p = add("wait"); p.add_argument("--timeout", type=int, default=540); p.add_argument("--mine", action="store_true")
-    p = add("claim"); p.add_argument("id"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
+    p = add("claim"); p.add_argument("id", nargs="?", default="new"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
     p.add_argument("--sev", choices=["low", "medium", "high", "critical"]); p.add_argument("--ev", nargs="+")
     p.add_argument("--method", choices=["read", "ran"]); p.add_argument("--note"); p.add_argument("--wait", action="store_true")
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
