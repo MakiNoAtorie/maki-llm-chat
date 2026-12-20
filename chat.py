@@ -445,7 +445,7 @@ Improve llm-chat itself ({root}), based on what slowed you down in this room.
    (make the folder and an empty hello.py first). Read its transcript (export): did they follow the rules, stay awake until
    close, how many messages and characters.
 4. Done when tests pass, the canary run is clean and the other lead reviewed every claim. The human approves each merge
-   into the program; then remove the worktree and branch.""", "plan")
+   into the program; then remove the worktree and branch. Never push: the human publishes.""", "plan")
     return wake
 
 
