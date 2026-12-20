@@ -14,7 +14,7 @@ OPEN = ("open", "disputed")
 MAX_STRIKES = 3
 RUNTIMES = ["claude", "codex", "opencode"]
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
-FILE = re.compile(r"(?<![\w/.\\-])[\w/.\\-]*\w\.[A-Za-z0-9]{2,5}(?!\w)")
+FILE = re.compile(r"(?<![\w/.\\-])[\w/.\\-]*\w\.[A-Za-z][A-Za-z0-9]{1,4}(?!\w)")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 
 SCHEMA = """
