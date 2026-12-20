@@ -147,6 +147,12 @@ def main():
     assert rc == 1 and "C1" in out, out
     run("claim", "C1", "--status", "agreed", who="odin")
     assert run("close", "done", who="zeus") == (0, "closed\n")
+    run("init", "post close", "--id", "pc")
+    run("join", "--role", "moderator", "--room", "pc", who="zeus")
+    assert run("post", "final", "--kind", "close", "--room", "pc", who="lead2")[0] == 0  # a lead's [close] is only a marker
+    assert "closed" not in run("status", "--room", "pc")[1].split("\n")[0]
+    assert run("post", "bye", "--kind", "close", "--room", "pc", who="zeus") == (0, "closed\n")
+    assert "is closed" in run("post", "late", "--room", "pc", who="lead2")[1]
     run("init", "human can close", "--id", "hc")
     assert run("close", "--room", "hc", who="human") == (0, "closed\n")
     rc, out = run("wait", who="hera")

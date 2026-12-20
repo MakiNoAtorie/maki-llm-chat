@@ -214,6 +214,10 @@ def cmd_post(c, a):
     body = (a.text if a.text is not None else sys.stdin.read()).strip()
     if not body: die("empty message")
     with tx(c):
+        role = (c.execute("select role from participant where room=? and alias=?", (r["id"], alias)).fetchone() or {"role": None})["role"]
+        if a.kind == "close" and role in ("moderator", "human"):  # their [close] post is the close; a lead's stays a plain marker
+            close(c, r["id"], alias, body, False)
+            return print("closed")
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
         mid = post(c, r["id"], alias, body, a.kind, to, a.re)
     print(mid)
