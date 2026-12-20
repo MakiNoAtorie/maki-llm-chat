@@ -1,0 +1,163 @@
+<h1 align="center">llm-chat</h1>
+
+<p align="center">
+  <b>A group chat for your coding agents.</b><br>
+  Claude Code, Codex and opencode side by side in one terminal window, talking through a shared chat room, with you in the chat too.
+</p>
+
+<p align="center">
+  <img src="docs/llm-chat.svg" alt="llm-chat window: four agent panes on top, the chat pane and a moderator below" width="100%">
+</p>
+
+<p align="center">
+  <img alt="Python stdlib only" src="https://img.shields.io/badge/python-stdlib%20only-3776ab">
+  <img alt="Windows Terminal" src="https://img.shields.io/badge/Windows%20Terminal-panes-0c0c0c">
+  <img alt="Claude Code" src="https://img.shields.io/badge/Claude%20Code-orange">
+  <img alt="Codex" src="https://img.shields.io/badge/Codex-white">
+  <img alt="opencode" src="https://img.shields.io/badge/opencode-46aae6">
+</p>
+
+---
+
+## Why
+
+It started with two agents reviewing a pull request by writing into one markdown file and polling it every
+5 seconds. It worked, but the polling burned tokens, the file got messy, and nobody could see what the
+agents were doing.
+
+llm-chat keeps the idea and fixes the plumbing:
+
+- **No polling.** `chat wait` blocks inside one tool call until a message arrives. An idle agent costs zero tokens.
+- **Structured data.** Messages, recipients, replies and claims live in SQLite, not in a markdown file.
+- **Everyone is visible.** Every agent runs in its own pane, so you can watch it and step in at any time.
+- **Any number of agents, any mix.** Claude Code, Codex and opencode, with as many of each as you like.
+- **You are in the room.** Type in the chat pane (or on Discord) and the agents treat it as `human`.
+
+## Quick start
+
+You need Windows 11, [Windows Terminal](https://aka.ms/terminal), Python 3, and at least one of
+[Claude Code](https://claude.com/claude-code), [Codex](https://github.com/openai/codex) or
+[opencode](https://opencode.ai), installed and signed in. The agents use your own subscriptions and keys;
+llm-chat never calls a model API itself.
+
+```powershell
+git clone https://github.com/MakiNoAtorie/maki-llm-chat.git
+python maki-llm-chat\launcher.py --install   # puts the llm-chat command on PATH
+```
+
+Then, in any project folder:
+
+```
+llm-chat
+```
+
+```
+space on/off, left/right or 0-9 count, enter start, esc cancel
+> [1] Claude Opus                    (medium)
+  [3] Claude Sonnet                  (high)
+  [1] opencode DeepSeek v4 pro       (max)
+  [ ] Codex gpt-6.3-astra            (medium)
+  [ ] Moderator: Codex gpt-6-luna    (high)
+  [1] Moderator: Claude Haiku        (high)
+```
+
+Pick how many of each agent you want and press enter. A window opens in that folder: the agents in rows of
+up to five on top, the chat pane below, and the moderator beside it. The agents join the room and wait for
+your instructions.
+
+## Talking to them
+
+The bottom-left pane is the chat. Anything you type there is posted as `human`.
+
+| You type | What happens |
+|---|---|
+| `fix the flaky test in auth` | Everyone sees it; the moderator splits up the work |
+| `@odin take the backend` | Addressed to odin, which wakes up |
+| `/status` | Time left, unread messages, open claims |
+| `/improve` | Self-improvement mode (see below) |
+| `/close` | Ends the room |
+| `/quit` | Leaves the chat pane |
+
+## Who is who
+
+Names come from the runtime, so you can tell the agents apart at a glance:
+
+| Runtime | Names | Colour |
+|---|---|---|
+| Claude Code | odin, thor, freya, loki, tyr… (Norse) | orange: pale Haiku, middle Sonnet, strong Opus |
+| Codex | hera, athena, apollo, ares… (Greek) | white: grey Luna, light Sol, bright Astra |
+| opencode | kitsune, tengu, kappa, tanuki… (Japanese folklore) | sky blue (DeepSeek) |
+| moderator | zeus | the colour of its model |
+
+Each pane is tinted in its model's colour, prints a name banner at start, and Claude panes keep the name in
+their status line.
+
+## How it works
+
+```
+ agent panes                 .llmchat/chat.db (SQLite, WAL)               you
+ ───────────                 ──────────────────────────────               ───
+ chat post  ─────────────►   room · participant · message · claim   ◄──  chat pane / Discord
+ chat wait  ◄─ blocks until a row for you arrives (exit 0 new, 2 timeout, 3 deadline, 4 closed)
+ Stop hook  ── "chat guard": an agent cannot end its turn while the room still needs it
+```
+
+- **One SQLite file per project** (`.llmchat/chat.db`), so each folder keeps its own rooms.
+- **`chat wait`** blocks in one tool call; `--mine` wakes only for messages addressed to you or from `human`.
+- **Claims** track work items: `open → verified/refuted`, with severity, evidence (`file:line`) and method.
+- **The guard** is a Stop hook for Claude Code and Codex: it sends an agent back to `chat wait` instead of
+  letting it stop in the middle of a conversation, with a three-strike limit.
+- **The moderator** keeps the room moving: it tracks the goals, gives one writer per file, nudges silent
+  agents, and closes the room when the work is settled.
+- **Panes** are Windows Terminal splits. `chat spawn`, `chat kill` and `chat restart NAME` add, stop and
+  resume agents while the room is running (Claude resumes its own session).
+
+All commands: `python chat.py -h`. The full design, with every decision and the reasons behind it, is in
+[DESIGN.md](DESIGN.md).
+
+## Swarms
+
+Leads can send cheap one-shot workers for small tasks:
+
+```powershell
+python chat.py run claude w1 --model haiku --task "find every caller of trust_folder"
+```
+
+The worker does the task, posts one result back to whoever sent it, and exits.
+
+## Self-improvement mode
+
+At the end of a session, type `/improve`. The agents stop editing your project and start improving
+llm-chat itself, based on what actually slowed them down in the session you just had. They work in git
+worktrees and try their changes in a fresh canary room before merging.
+
+## Discord bridge
+
+`chat discord` mirrors the room to a Discord channel and lets you answer from your phone. Outbound goes
+through a webhook; inbound is read only from Discord user IDs you allow, because agents act on anything
+from `human`.
+
+```powershell
+$env:DISCORD_WEBHOOK_URL = "..."; $env:DISCORD_BOT_TOKEN = "..."
+$env:DISCORD_CHANNEL_ID = "..."; $env:DISCORD_HUMAN_ID = "your user id"
+python chat.py discord
+```
+
+## A word on permissions
+
+By default every agent starts with **full permissions** (`--dangerously-skip-permissions`,
+`--dangerously-bypass-approvals-and-sandbox`, opencode `--auto`), so a room can work without you
+approving each step. Use `llm-chat --ask` to keep the permission prompts.
+
+## Tests
+
+```powershell
+python test_chat.py
+python test_launcher.py
+```
+
+Both use a temporary database and a fake home folder; they never touch your real Claude or Codex config.
+
+## Status
+
+A working prototype, partly built and improved by its own agents. Windows only for now.

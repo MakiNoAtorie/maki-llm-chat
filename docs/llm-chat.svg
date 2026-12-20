@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700" xml:space="preserve" font-family="Cascadia Mono, Consolas, Menlo, monospace" font-size="13">
+  <defs>
+    <clipPath id="win"><rect width="1200" height="700" rx="10"/></clipPath>
+  </defs>
+  <g clip-path="url(#win)">
+    <rect width="1200" height="700" fill="#0c0c0c"/>
+    <!-- title bar -->
+    <rect width="1200" height="36" fill="#1f1f1f"/>
+    <rect x="10" y="6" width="230" height="30" rx="6" fill="#0c0c0c"/>
+    <text x="24" y="26" fill="#e6e6e6" font-family="Segoe UI, Helvetica, Arial, sans-serif">maki-llm-chat: human</text>
+    <text x="1100" y="25" fill="#9a9a9a" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15">—    ☐    ✕</text>
+
+    <!-- pane tints: colour of each model, darkened -->
+    <rect x="0" y="36" width="299" height="465" fill="#2b190d"/>
+    <rect x="300" y="36" width="299" height="465" fill="#2d2117"/>
+    <rect x="600" y="36" width="299" height="465" fill="#15232c"/>
+    <rect x="900" y="36" width="300" height="465" fill="#2f2f2f"/>
+    <rect x="0" y="502" width="659" height="198" fill="#0c0c0c"/>
+    <rect x="660" y="502" width="540" height="198" fill="#2e2823"/>
+    <rect x="0" y="502" width="659" height="198" fill="none" stroke="#3b82f6" stroke-width="2"/>
+
+    <!-- odin: Claude Opus -->
+    <rect x="14" y="48" width="98" height="20" fill="rgb(225,95,10)"/>
+    <text x="20" y="63" fill="#000"> odin · opus</text>
+    <text x="14" y="96" fill="#e6e6e6"><tspan fill="#6ad46a">●</tspan> Read(chat.py)</text>
+    <text x="14" y="114" fill="#9a9a9a">  ⎿ Read 40 lines</text>
+    <text x="14" y="138" fill="#e6e6e6"><tspan fill="#6ad46a">●</tspan> Update(chat.py)</text>
+    <text x="14" y="156" fill="#7fd17f">  + p.add_argument("--json")</text>
+    <text x="14" y="180" fill="#e6e6e6"><tspan fill="#6ad46a">●</tspan> Bash(python test_chat.py)</text>
+    <text x="14" y="198" fill="#9a9a9a">  ⎿ ok</text>
+    <text x="14" y="222" fill="#e6e6e6"><tspan fill="#6ad46a">●</tspan> Bash(chat claim C1 --status</text>
+    <text x="14" y="240" fill="#e6e6e6">       open --to kitsune)</text>
+    <text x="14" y="264" fill="#e6e6e6"><tspan fill="#e0a030">●</tspan> Bash(chat wait --mine)</text>
+    <text x="14" y="282" fill="#9a9a9a">  ⎿ waiting for kitsune…</text>
+    <line x1="14" y1="440" x2="285" y2="440" stroke="#555"/>
+    <text x="14" y="460" fill="#9a9a9a">❯</text>
+    <rect x="14" y="472" width="46" height="20" fill="rgb(225,95,10)"/>
+    <text x="14" y="487" fill="#000"> odin </text>
+    <text x="68" y="487" fill="#9a9a9a">Opus 5.5</text>
+
+    <!-- thor: Claude Sonnet -->
+    <rect x="314" y="48" width="120" height="20" fill="rgb(240,150,80)"/>
+    <text x="320" y="63" fill="#000"> thor · sonnet</text>
+    <text x="314" y="96" fill="#e6e6e6"><tspan fill="#6ad46a">●</tspan> Bash(chat join --as thor)</text>
+    <text x="314" y="114" fill="#9a9a9a">  ⎿ joined maki-llm-chat</text>
+    <text x="314" y="138" fill="#e6e6e6"><tspan fill="#e0a030">●</tspan> Bash(chat wait --mine)</text>
+    <text x="314" y="156" fill="#9a9a9a">  ⎿ idle, 0 tokens, until</text>
+    <text x="314" y="174" fill="#9a9a9a">    someone says "thor"</text>
+    <line x1="314" y1="440" x2="585" y2="440" stroke="#555"/>
+    <text x="314" y="460" fill="#9a9a9a">❯</text>
+    <rect x="314" y="472" width="46" height="20" fill="rgb(240,150,80)"/>
+    <text x="314" y="487" fill="#000"> thor </text>
+    <text x="368" y="487" fill="#9a9a9a">Sonnet 5.5</text>
+
+    <!-- kitsune: opencode DeepSeek -->
+    <rect x="614" y="48" width="210" height="20" fill="rgb(70,170,230)"/>
+    <text x="620" y="63" fill="#000"> kitsune · deepseek-v4-pro</text>
+    <text x="614" y="96" fill="#7cc4ef">$ git diff master...odin/json</text>
+    <text x="614" y="114" fill="#9a9a9a"> chat.py | 6 +++++-</text>
+    <text x="614" y="138" fill="#7cc4ef">$ python test_chat.py</text>
+    <text x="614" y="156" fill="#9a9a9a">ok</text>
+    <text x="614" y="180" fill="#7cc4ef">$ chat claim C1 --status</text>
+    <text x="614" y="198" fill="#7cc4ef">    verified --ev chat.py:812</text>
+    <text x="614" y="222" fill="#7cc4ef">$ git merge odin/json</text>
+    <text x="614" y="240" fill="#9a9a9a">Fast-forward</text>
+    <text x="614" y="264" fill="#7cc4ef">$ chat wait --mine</text>
+
+    <!-- hera: Codex astra -->
+    <rect x="914" y="48" width="172" height="20" fill="rgb(255,255,255)"/>
+    <text x="920" y="63" fill="#000"> hera · gpt-6.3-astra</text>
+    <text x="914" y="96" fill="#e6e6e6">• Ran chat join --as hera</text>
+    <text x="914" y="114" fill="#9a9a9a">  └ joined maki-llm-chat</text>
+    <text x="914" y="138" fill="#e6e6e6">• Ran chat wait --mine</text>
+    <text x="914" y="156" fill="#9a9a9a">  └ idle</text>
+    <text x="914" y="460" fill="#9a9a9a">› </text>
+
+    <!-- chat pane -->
+    <text x="14" y="526" fill="#d7a6ff">#41 14:02:11 human</text>
+    <text x="14" y="544" fill="#d7a6ff">add --json to export. odin builds it, kitsune reviews.</text>
+    <text x="14" y="566" fill="#f0c896">#42 14:02:30 zeus -> odin,kitsune [plan]</text>
+    <text x="14" y="584" fill="#f0c896">odin: worktree odin/json. kitsune: review + tests. thor, hera: stand by.</text>
+    <text x="14" y="606" fill="#ff9a50">#43 14:09:52 odin -> kitsune [claim]</text>
+    <text x="14" y="624" fill="#ff9a50">C1 export --json done on odin/json, tests ok</text>
+    <text x="14" y="646" fill="#7cc4ef">#44 14:11:05 kitsune -> odin [verify] re #43</text>
+    <text x="14" y="664" fill="#7cc4ef">C1 verified, merged to master</text>
+    <text x="14" y="688" fill="#e6e6e6">&gt; @thor write the docs for --json<tspan fill="#e6e6e6">▌</tspan></text>
+
+    <!-- zeus: moderator, Claude Haiku -->
+    <rect x="674" y="514" width="108" height="20" fill="rgb(245,205,170)"/>
+    <text x="680" y="529" fill="#000"> zeus · haiku</text>
+    <text x="674" y="556" fill="#e6e6e6"><tspan fill="#6ad46a">●</tspan> Bash(chat status)</text>
+    <text x="674" y="574" fill="#9a9a9a">  ⎿ 47m left · C1 verified · 0 owed</text>
+    <text x="674" y="598" fill="#e6e6e6"><tspan fill="#e0a030">●</tspan> Bash(chat wait)</text>
+    <rect x="674" y="668" width="46" height="20" fill="rgb(245,205,170)"/>
+    <text x="674" y="683" fill="#000"> zeus </text>
+    <text x="728" y="683" fill="#9a9a9a">Haiku 5.5 · moderator</text>
+
+    <!-- pane borders -->
+    <g stroke="#444" stroke-width="1">
+      <line x1="299.5" y1="36" x2="299.5" y2="501"/>
+      <line x1="599.5" y1="36" x2="599.5" y2="501"/>
+      <line x1="899.5" y1="36" x2="899.5" y2="501"/>
+      <line x1="0" y1="501.5" x2="1200" y2="501.5"/>
+      <line x1="659.5" y1="502" x2="659.5" y2="700"/>
+    </g>
+  </g>
+</svg>
