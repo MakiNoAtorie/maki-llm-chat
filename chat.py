@@ -545,6 +545,17 @@ def cmd_kill(c, a):
     print(msg)
 
 
+def cmd_run(c, a):
+    import swarm
+    r, by = get_room(c, a), me(a)
+    rid, alias = r["id"], name(a.name)
+    if r["status"] == "closed": die(f"room {rid} is closed")
+    with tx(c):
+        swarm.run(c, rid, by, a.runtime, alias, a.task, a.model)
+        post(c, rid, by, f"spawned worker {alias} ({a.runtime}): {a.task[:100]}", to=alias)
+    print(f"spawned {alias} ({a.runtime}); log: .llmchat/{rid}-{alias}.log")
+
+
 def cmd_spawn(c, a):
     r, by = get_room(c, a), me(a)
     rid, alias, db = r["id"], name(a.name), db_path().resolve()
@@ -618,6 +629,8 @@ def main(argv=None):
     p.add_argument("--effort", choices=EFFORTS); p.add_argument("--ask", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     p = add("kill"); p.add_argument("name")
+    p = add("run"); p.add_argument("runtime", choices=RUNTIMES); p.add_argument("name")
+    p.add_argument("--task", required=True); p.add_argument("--model")
     p = add("up"); p.add_argument("topic")
     for side, rt, alias in (("left", "claude", "odin"), ("right", "codex", "hera")):
         p.add_argument(f"--{side}", choices=RUNTIMES, default=rt, help=f"runtime of the {side} pane")
