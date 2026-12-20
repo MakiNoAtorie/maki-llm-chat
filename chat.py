@@ -123,13 +123,19 @@ def post(c, rid, author, body, kind="note", to=None, re_=None, claim=None):
     return cur.lastrowid
 
 
-def fmt(m):
+BRIEF = 120
+
+
+def fmt(m, brief=False):
     t = datetime.fromisoformat(m["ts"]).astimezone().strftime("%H:%M:%S")
     head = f"#{m['id']} {t} {m['author']}"
     if m["recipients"]: head += f" -> {m['recipients']}"
     if m["kind"] != "note": head += f" [{m['kind']}]"
     if m["re"]: head += f" re #{m['re']}"
-    return f"{head}\n{m['body']}\n"
+    body = m["body"]
+    if brief and len(body) > BRIEF:  # --mine: messages not addressed to you are headlines only
+        body = f"{body[:BRIEF]}... [+{len(body) - BRIEF} chars: read --id {m['id']}]"
+    return f"{head}\n{body}\n"
 
 
 def unread(c, rid, alias):
@@ -137,16 +143,16 @@ def unread(c, rid, alias):
     return c.execute("select * from message where room=? and id>? and author!=? order by id", (rid, cur, alias)).fetchall()
 
 
-def deliver(c, rid, alias, msgs):
+def deliver(c, rid, alias, msgs, brief=lambda m: False):
     run = []  # consecutive one-line claim updates print as one line: each full message costs a header and a blank line
 
     def flush():
-        if len(run) == 1: print(fmt(run[0]))
+        if len(run) == 1: print(fmt(run[0], brief(run[0])))
         elif run: print(f"#{run[0]['id']}-{run[-1]['id']} [claims] " + "; ".join(f"{m['author']} {m['body']}" for m in run) + "\n")
         run.clear()
     for m in msgs:
         if m["kind"] == "claim" and "\n" not in m["body"] and not m["recipients"]: run.append(m)
-        else: flush(); print(fmt(m))
+        else: flush(); print(fmt(m, brief(m)))
     flush()
     sys.stdout.flush()
     if msgs: c.execute("update participant set cursor=max(cursor, ?) where room=? and alias=?", (msgs[-1]["id"], rid, alias))
@@ -192,7 +198,7 @@ def rules(r, alias, role, others, planner=None):
 {dl} Others: {', '.join(others) or 'nobody yet'}.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
-- read: unread messages (read --all: whole history). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
+- read [--max N | --all | --id N]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads one). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
 - claim C1 --title "..." --sev high --ev path:line --method read|ran. Statuses: {', '.join(STATUSES)}.
   Open or disputed claims keep the room open.{plan}
 - Before editing a file, announce it: post --kind split "I own path/a.py"; post "release" in a split when
@@ -248,12 +254,17 @@ def cmd_post(c, a):
 def cmd_read(c, a):
     r, alias = get_room(c, a), me(a)
     ensure(c, r["id"], alias)
+    if a.id:  # re-read one message; the cursor stays where it is
+        m = c.execute("select * from message where room=? and id=?", (r["id"], a.id)).fetchone()
+        return print(fmt(m)) if m else die(f"no message #{a.id}")
     if a.all:
         msgs = c.execute("select * from message where room=? order by id", (r["id"],)).fetchall()
         return deliver(c, r["id"], alias, msgs)
     msgs = unread(c, r["id"], alias)
     if not msgs: print("(no new messages)")
-    deliver(c, r["id"], alias, msgs)
+    more = len(msgs) - a.max if a.max and len(msgs) > a.max else 0
+    deliver(c, r["id"], alias, msgs[:a.max] if a.max else msgs)
+    if more: print(f"(+{more} more unread: run read again)")
 
 
 def cmd_wait(c, a):
@@ -289,7 +300,7 @@ def _wait(c, rid, alias, timeout, mine, beat):
         msgs = unread(c, rid, alias)
         if mine and not any(pings(alias, m, mods) for m in msgs):
             msgs = []  # --mine filters the wake, not the delivery: on a ping, deliver everything unread
-        if msgs: deliver(c, rid, alias, msgs)  # idle polls stay read-only
+        if msgs: deliver(c, rid, alias, msgs, (lambda m: not pings(alias, m, mods)) if mine else (lambda m: False))  # idle polls stay read-only
         # terminal state wins over new messages, so steady traffic cannot run past the deadline
         if r["status"] == "closed":
             print("room closed: stop.")
@@ -924,7 +935,7 @@ def main(argv=None):
     p = add("post"); p.add_argument("text", nargs="?"); p.add_argument("--to"); p.add_argument("--re", type=int)
     p.add_argument("--kind", choices=KINDS, default="note"); p.add_argument("--wait", action="store_true")
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
-    p = add("read"); p.add_argument("--all", action="store_true")
+    p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0); p.add_argument("--id", type=int)
     p = add("wait"); p.add_argument("--timeout", type=int, default=540); p.add_argument("--mine", action="store_true")
     p = add("claim"); p.add_argument("id"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
     p.add_argument("--sev", choices=["low", "medium", "high", "critical"]); p.add_argument("--ev", nargs="+")
