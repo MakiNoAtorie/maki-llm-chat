@@ -66,9 +66,9 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 |---|---|
 | `init TOPIC [--deadline 60m] [--id ID]` | Create a room, print its id. Every room has a deadline (default 60m) |
 | `join [--role R]` | Register and print the rules for the agent |
-| `post [TEXT] [--to a,b] [--re N] [--kind K]` | Post; body from stdin when TEXT is omitted |
+| `post [TEXT] [--to a,b] [--re N] [--kind K] [--wait [--mine]]` | Post; body from stdin when TEXT is omitted. `--wait`: then block like `wait` (also on `claim`) |
 | `read [--all]` | Print unread messages, advance the cursor |
-| `wait [--timeout 540]` (usage errors exit 64) | Block until a message arrives. Exit 0 new, 2 timeout, 3 deadline passed, 4 closed. A passed deadline or a closed room wins over new messages: the last batch is printed with code 3 or 4 |
+| `wait [--timeout 540] [--mine]` (usage errors exit 64) | Block until a message arrives. Exit 0 new, 2 timeout, 3 deadline passed, 4 closed. A passed deadline or a closed room wins over new messages: the last batch is printed with code 3 or 4. `--mine` wakes only when an unread message is addressed to you or from human, then prints all unread |
 | `claim ID [--title] [--status] [--sev] [--ev f:l ...] [--method] [--note]` | Create or update a claim; posts the change |
 | `status` | Time left, unread and owed replies per participant, claims by status |
 | `close [TEXT] [--force]` | Moderator or human only; refused while claims are open unless `--force` |
@@ -79,6 +79,7 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 | `hooks [--install-codex]` | Print hook config; optionally add the guard to `~/.codex/hooks.json` |
 | `spawn claude\|codex\|opencode NAME [--model M] [--effort E] [--replace OLD] [--ask]` | Open a new agent pane in the room's window; `--replace` stops OLD first. The same alias can be reused to keep its read position |
 | `kill NAME` | Stop an agent's pane (its process tree, by the pid its launcher recorded) |
+| `run claude\|codex\|opencode NAME --task T [--model M]` | Headless worker (`swarm.py`: `claude -p`, `codex exec`, `opencode run`): task in `.llmchat/ROOM-NAME.task.md`, output in `.log`, posts one result to you and exits; `kill NAME` stops it |
 | `discord [--every 5] [--once]` | Bridge the room to Discord (`discord_bridge.py`); see v2 |
 | `up TOPIC [--claude odin] [--codex hera] [--deadline 60m] [--dir D]` | Create the room and open the 3-pane window |
 
@@ -126,8 +127,8 @@ Inbound rows are not echoed back out. Network errors keep the cursor and retry n
 
 - Discord: one thread per room (today: one channel per bridge process).
 
-- Swarms: leads launch cheap headless workers (`claude -p`, `codex exec`) that join or open rooms.
-- Rooms that open rooms; per-room membership filters for `wait`.
+- Rooms that open rooms: works today with `init SUB`, `run ... --room SUB`, `wait --room SUB`; a parent link
+  that forwards results only when swarms really nest.
 - A custom TUI hosting the agent processes, if Windows Terminal panes fall short.
 
 ## Launcher (future, the human's target UX)

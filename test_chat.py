@@ -211,8 +211,8 @@ def test_swarm():
     c = chat.connect()
     p = swarm.run(c, "sw", "odin", "claude", "w1", "count files")
     assert p.wait(timeout=60) == 0
-    rc, out = run("read", "--room", "sw", who="odin")
-    assert "w1 -> odin [verify]\ndone: Your chat alias is w1" in out, out
+    rc, out = run("wait", "--timeout", "5", "--room", "sw", who="odin")  # a lead in another room waits on the sub-room
+    assert rc == 0 and "w1 -> odin [verify]\ndone: Your chat alias is w1" in out, out
     db = Path(ENV["CHAT_DB"]).parent
     assert "Task: count files" in (db / "sw-w1.task.md").read_text(encoding="utf-8") and (db / "sw-w1.pid").exists()
     row = c.execute("select role, runtime, parent from participant where room='sw' and alias='w1'").fetchone()
