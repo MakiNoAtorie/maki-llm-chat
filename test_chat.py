@@ -137,15 +137,19 @@ def main():
 
     # claims gate closing
     run("claim", "C1", "--title", "culling inverted", "--sev", "high", "--ev", "a.cpp:10", "--method", "read", who="odin")
+    assert "culling inverted" in run("status", "--blocking")[1]
     assert "already exists, owned by odin" in run("claim", "C1", "--title", "other finding", who="hera")[1]
     run("claim", "C1", "--status", "disputed", "--ev", "b.cpp:2", who="hera")
     assert "disputed" in run("status")[1] and "a.cpp:10, b.cpp:2" in run("status")[1]
+    assert "a.cpp:10, b.cpp:2" in run("status", "--blocking")[1]
     run("join", "--role", "moderator", who="zeus")
     assert "only a moderator" in run("close", "--force", who="odin")[1]
     run("init", "unrelated", "--id", "other")  # a closed room must not hand its agents over to this one
     rc, out = run("close", who="zeus")
     assert rc == 1 and "C1" in out, out
     run("claim", "C1", "--status", "agreed", who="odin")
+    assert "culling inverted" in run("status", "--room", room)[1]
+    assert run("status", "--room", room, "--blocking")[1].rstrip().endswith("blocking claims:")
     assert run("close", "done", who="zeus") == (0, "closed\n")
     run("init", "human can close", "--id", "hc")
     assert run("close", "--room", "hc", who="human") == (0, "closed\n")

@@ -314,7 +314,7 @@ def claim(c, rid, alias, a):
     return post(c, rid, alias, body, "claim", claim=a.id)
 
 
-def status_text(c, rid):
+def status_text(c, rid, *, blocking=False):
     r = c.execute("select * from room where id=?", (rid,)).fetchone()
     left = ""
     if r["deadline"]:
@@ -332,15 +332,17 @@ def status_text(c, rid):
         held[m["author"]] = [] if re.search(r"\brelease", m["body"], re.I) else FILE.findall(m["body"])
     if any(held.values()):
         out.append("held files: " + "; ".join(f"{a} {', '.join(dict.fromkeys(f))}" for a, f in held.items() if f))
-    out.append("claims:")
-    for cl in c.execute("select * from claim where room=? order by status, id", (rid,)):
+    out.append("blocking claims:" if blocking else "claims:")
+    where = f" and status in {OPEN}" if blocking else ""
+    for cl in c.execute(f"select * from claim where room=?{where} order by status, id", (rid,)):
         ev = ", ".join(json.loads(cl["evidence"]))
         out.append(f"  {cl['status']:<11} {cl['id']:<6} [{cl['severity'] or '-'}] {cl['title']} "
                    f"(owner {cl['owner']}{', ' + cl['method'] if cl['method'] else ''}){' ev: ' + ev if ev else ''}")
     return "\n".join(out)
 
 
-def cmd_status(c, a): print(status_text(c, get_room(c, a, any_open=True)["id"]))
+def cmd_status(c, a):
+    print(status_text(c, get_room(c, a, any_open=True)["id"], blocking=a.blocking))
 
 
 def close(c, rid, alias, text, force):
@@ -881,7 +883,7 @@ def main(argv=None):
     p.add_argument("--sev", choices=["low", "medium", "high", "critical"]); p.add_argument("--ev", nargs="+")
     p.add_argument("--method", choices=["read", "ran"]); p.add_argument("--note"); p.add_argument("--wait", action="store_true")
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
-    add("status")
+    add("status").add_argument("--blocking", action="store_true", help="show only claims that prevent closing")
     p = add("close"); p.add_argument("text", nargs="?"); p.add_argument("--force", action="store_true")
     add("improve")
     p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
