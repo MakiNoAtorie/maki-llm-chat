@@ -228,6 +228,7 @@ def main():
     test_discord()
     test_swarm()
     test_mine()
+    test_fold_claims()
     test_improve_closed()
     print("ok")
 
@@ -287,6 +288,16 @@ def test_mine():
     run("post", "wake", "--to", "me", "--room", "mine", who="x")
     assert w.wait(timeout=10) == 0 and "wake" in w.stdout.read()
     assert '"block"' in run("guard", who="me", stdin="{}", CHAT_ROOM="mine")[1]
+
+
+def test_fold_claims():
+    run("init", "fold", "--id", "fold")
+    run("join", "--room", "fold", who="me")
+    run("claim", "A1", "--title", "t", "--room", "fold", who="x")
+    run("claim", "A1", "--sev", "high", "--room", "fold", who="x")
+    run("post", "plain", "--room", "fold", who="x")
+    rc, out = run("read", "--room", "fold", who="me")
+    assert "[claims] x A1: new: t; x A1: severity=high" in out and "plain" in out and out.count("[claim]") == 0, out
 
 
 def test_swarm():

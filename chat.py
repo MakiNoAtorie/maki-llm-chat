@@ -138,7 +138,16 @@ def unread(c, rid, alias):
 
 
 def deliver(c, rid, alias, msgs):
-    for m in msgs: print(fmt(m))
+    run = []  # consecutive one-line claim updates print as one line: each full message costs a header and a blank line
+
+    def flush():
+        if len(run) == 1: print(fmt(run[0]))
+        elif run: print(f"#{run[0]['id']}-{run[-1]['id']} [claims] " + "; ".join(f"{m['author']} {m['body']}" for m in run) + "\n")
+        run.clear()
+    for m in msgs:
+        if m["kind"] == "claim" and "\n" not in m["body"] and not m["recipients"]: run.append(m)
+        else: flush(); print(fmt(m))
+    flush()
     sys.stdout.flush()
     if msgs: c.execute("update participant set cursor=max(cursor, ?) where room=? and alias=?", (msgs[-1]["id"], rid, alias))
     reset(c, rid, alias)
