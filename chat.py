@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """llm-chatbox: a local message bus for CLI agents. See DESIGN.md."""
-import argparse, json, os, re, sqlite3, subprocess, sys, tempfile, threading, time, uuid
+import argparse, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, textwrap, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -511,6 +511,14 @@ def cmd_export(c, a):
         print(f"### #{m['id']} {m['author']}{to} [{m['kind']}]{re_} {m['ts']}\n\n{m['body']}\n")
 
 
+def wrap(text, width=None):
+    """Break lines between words to fit the pane (read again per message, so a resized pane gets new widths).
+    A word longer than the line (a path, a URL) stays whole for the terminal to fold."""
+    width = (width or shutil.get_terminal_size().columns) - 1
+    return "\n".join(textwrap.fill(line, width, break_long_words=False, break_on_hyphens=False) if len(line) > width else line
+                     for line in text.split("\n"))
+
+
 def say(c, rid, alias, line):
     """One line from the human: a /command or a post. Returns False on /quit."""
     line = line.strip()
@@ -559,7 +567,7 @@ def cmd_ui(c, a):
             try:
                 for m in conn.execute("select * from message where room=? and id>? order by id", (rid, last)).fetchall():
                     with lock:
-                        sys.stdout.write(f"\r\x1b[2K\x1b[{colors[sum(map(ord, m['author'])) % len(colors)]}m{fmt(m)}\x1b[0m\n"
+                        sys.stdout.write(f"\r\x1b[2K\x1b[{colors[sum(map(ord, m['author'])) % len(colors)]}m{wrap(fmt(m))}\x1b[0m\n"
                                          + prompt + "".join(buf))
                         sys.stdout.flush()
                     last = m["id"]

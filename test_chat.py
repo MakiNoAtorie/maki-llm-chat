@@ -248,6 +248,7 @@ def main():
     test_fold_claims()
     test_read_max()
     test_improve_closed()
+    test_wrap()
     test_planner()
     print("ok")
 
@@ -280,6 +281,12 @@ def test_read_max():
     assert f"read --id {big}" in out and "y" * 300 not in out, out  # trimmed headline names the id to re-read
     rc, out = run("read", "--id", big, "--room", "rmax", who="me")
     assert "y" * 300 in out, out
+
+
+def test_wrap():
+    import chat  # the chat feed breaks between words, never inside one
+    assert chat.wrap("alpha beta gamma", 12) == "alpha beta\ngamma"
+    assert chat.wrap("short\nx C:/a/very/long/path/name", 12) == "short\nx\nC:/a/very/long/path/name"
 
 
 def test_mine():
