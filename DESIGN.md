@@ -164,7 +164,9 @@ In any project folder: open a terminal, type `llm-chat`. A checkbox list of agen
 ```
 
 Space ticks or unticks; left/right or a digit sets how many of that agent (up to 9, one moderator); enter confirms.
-One pane opens per agent, in that folder, plus the chat pane.
+One pane opens per agent, in that folder, plus the chat pane. Names follow the runtime: Claude agents get Norse
+gods (odin, thor, ...), Codex Greek (hera, athena, ...), opencode Japanese folklore (kitsune, tengu, ...); the
+moderator is always zeus.
 The agents join and then wait for the human's instructions: no topic or task is given at launch.
 
 Pieces:

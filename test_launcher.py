@@ -28,9 +28,9 @@ def test_count():
     out, d = io.StringIO(), tempfile.mkdtemp()
     with contextlib.redirect_stdout(out):
         launcher.launch(got + [dict(launcher.DEFAULTS[-1])], d, dry_run=True)
-    cmd = out.getvalue()  # 7 agents in rows of 4 and 3; pane ids: 0 odin, 1 chat, 2 moderator, 3 loki (row 2)
+    cmd = out.getvalue()  # 7 agents in rows of 4 and 3; pane ids: 0 odin, 1 chat, 2 moderator, 3 tyr (row 2)
     assert cmd.count("split-pane -H") == 2 and "-s 0.750" in cmd, cmd
-    assert cmd.index(": freya") < cmd.index("focus-pane -t 3") < cmd.index(": athena"), cmd
+    assert cmd.index(": loki") < cmd.index("focus-pane -t 3") < cmd.index(": frigg"), cmd
 
 
 def test_command():
@@ -39,9 +39,9 @@ def test_command():
     with contextlib.redirect_stdout(out):
         launcher.launch(chosen, d, dry_run=True)
     cmd = out.getvalue()
-    assert [x["alias"] for x in chosen] == ["odin", "hera", "thor", "zeus"]
+    assert [x["alias"] for x in chosen] == ["odin", "thor", "kitsune", "zeus"]  # Norse for Claude, Japanese for opencode
     rid = d.rsplit("\\", 1)[-1].lower().replace("_", "-")
-    for a in ("odin", "hera", "thor", "zeus", "human"): assert f"{rid}: {a}" in cmd, (a, rid, cmd)
+    for a in ("odin", "thor", "kitsune", "zeus", "human"): assert f"{rid}: {a}" in cmd, (a, rid, cmd)
     assert "-s 0.667" in cmd and "-s 0.500" in cmd, cmd  # three agents, equal widths
     zeus = open(f"{d}/.llmchat/{rid}-zeus.ps1", encoding="utf-8-sig").read()
     assert "--role moderator" in zeus and "--model 'haiku'" in zeus and "--session-id" in zeus, zeus
