@@ -174,7 +174,7 @@ def rules(r, alias, role, others, planner=None):
     plan = ""
     if role == "lead" and planner == alias:
         plan = ("\n- Unless the human assigns otherwise or a plan exists: you are the PLANNER. Post ONE plan (--kind plan)"
-                "\n  with one owner per file. Other leads ack or object; change it only on an objection.")
+                "\n  with one owner per file, then start your part: do not wait for acks. Change it only on an objection.")
     elif role == "lead" and planner:
         plan = (f"\n- Unless the human assigns otherwise: {planner} is the PLANNER. Post no plan or file table of your own: wait for theirs, reply ack or"
                 f"\n  object, then do your part.")
