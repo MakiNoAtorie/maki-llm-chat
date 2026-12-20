@@ -212,6 +212,24 @@ def test_mine():
         run("post", body, "--room", "mine", who="x")
         rc, out = run("wait", "--mine", "--timeout", "1", "--room", "mine", who="me")
         assert (rc == 0) == wakes, (body, rc, out)
+    run("join", "--role", "moderator", "--room", "mine", who="mo")
+    run("post", "anyone?", "--room", "mine", who="mo")
+    assert run("wait", "--mine", "--timeout", "1", "--room", "mine", who="me")[0] == 0  # moderator always wakes
+
+    # held files: latest [split] per author, 'release' clears
+    run("post", "I edit chat.py and docs/DESIGN.md, e.g. tests", "--kind", "split", "--room", "mine", who="x")
+    out = run("status", "--room", "mine", who="me")[1]
+    assert "held files: x chat.py, docs/DESIGN.md\n" in out, out
+    run("post", "release all", "--kind", "split", "--room", "mine", who="x")
+    assert "held files" not in run("status", "--room", "mine", who="me")[1]
+
+    # guard allows the stop while a background wait is alive, blocks again once it ends
+    w = spawn("wait", "--mine", "--timeout", "0", "--room", "mine", who="me")
+    time.sleep(2)
+    assert run("guard", who="me", stdin="{}", CHAT_ROOM="mine") == (0, ""), "live wait must exempt"
+    run("post", "wake", "--to", "me", "--room", "mine", who="x")
+    assert w.wait(timeout=10) == 0 and "wake" in w.stdout.read()
+    assert '"block"' in run("guard", who="me", stdin="{}", CHAT_ROOM="mine")[1]
 
 
 def test_swarm():

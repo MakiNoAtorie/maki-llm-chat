@@ -14,6 +14,7 @@ OPEN = ("open", "disputed")
 MAX_STRIKES = 3
 RUNTIMES = ["claude", "codex", "opencode"]
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+FILE = re.compile(r"(?<![\w/.\\-])[\w/.\\-]*\w\.[A-Za-z0-9]{2,5}(?!\w)")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 
 SCHEMA = """
@@ -180,7 +181,9 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   Open or disputed claims keep the room open.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
-  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, or human.
+  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, or human
+  or a moderator. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
+  your turn; you cost nothing while idle and are woken when it returns.
 - Spare time: challenge agreed claims.
 - brief NAME --claims C1,C2: helper prompt. run claude|codex|opencode NAME --task T: headless worker,
   posts its result to you. spawn|kill claude|codex|opencode NAME: only when the human asks.
@@ -234,18 +237,31 @@ def cmd_wait(c, a):
     return wait_loop(c, rid, alias, a.timeout, a.mine)
 
 
-def pings(alias, m):
-    """Does this message address alias? --to list, from human, or '@alias'/'alias:' mention in the body."""
-    if m["author"] == "human" or alias in (m["recipients"] or "").split(","): return True
+def pings(alias, m, mods=()):
+    """Does this message address alias? --to list, from human or a moderator, or '@alias'/'alias:' mention in the body."""
+    if m["author"] == "human" or m["author"] in mods or alias in (m["recipients"] or "").split(","): return True
     return bool(re.search(rf"(?<![\w@])(?:@)?{re.escape(alias)}(?![\w-])", m["body"]))
 
 
+def waiting_file(rid, alias): return db_path().parent / f"{rid}-{alias}.waiting"
+
+
 def wait_loop(c, rid, alias, timeout, mine=False):
-    end = time.monotonic() + timeout
+    beat = waiting_file(rid, alias)
+    try:
+        return _wait(c, rid, alias, timeout, mine, beat)
+    finally:
+        beat.unlink(missing_ok=True)
+
+
+def _wait(c, rid, alias, timeout, mine, beat):
+    end = time.monotonic() + (timeout if timeout > 0 else float("inf"))
+    mods = {p[0] for p in c.execute("select alias from participant where room=? and role='moderator'", (rid,))}
     while True:
+        beat.touch()  # heartbeat: guard lets an agent with a live wait go idle
         r = c.execute("select * from room where id=?", (rid,)).fetchone()
         msgs = unread(c, rid, alias)
-        if mine and not any(pings(alias, m) for m in msgs):
+        if mine and not any(pings(alias, m, mods) for m in msgs):
             msgs = []  # --mine filters the wake, not the delivery: on a ping, deliver everything unread
         if msgs: deliver(c, rid, alias, msgs)  # idle polls stay read-only
         # terminal state wins over new messages, so steady traffic cannot run past the deadline
@@ -310,6 +326,11 @@ def status_text(c, rid):
         owes = any(p["alias"] in (m["recipients"] or "").split(",")
                    for m in c.execute("select recipients from message where room=? and id>?", (rid, last)))
         out.append(f"  {p['alias']} {p['role']} unread {n}{' OWES REPLY' if owes else ''}")
+    held = {}
+    for m in c.execute("select author, body from message where room=? and kind='split' and author!='human' order by id", (rid,)):
+        held[m["author"]] = [] if re.search(r"\brelease", m["body"], re.I) else FILE.findall(m["body"])
+    if any(held.values()):
+        out.append("held files: " + "; ".join(f"{a} {', '.join(dict.fromkeys(f))}" for a, f in held.items() if f))
     out.append("claims:")
     for cl in c.execute("select * from claim where room=? order by status, id", (rid,)):
         ev = ", ".join(json.loads(cl["evidence"]))
@@ -458,6 +479,8 @@ def cmd_guard(c, a):
          + (" and r.id=?" if rid else "") + " order by r.created desc limit 1")
     r = c.execute(q, (alias, rid) if rid else (alias,)).fetchone()
     if not r or deadline_passed(r): return
+    beat = waiting_file(r["id"], alias)
+    if beat.exists() and time.time() - beat.stat().st_mtime < 10: return  # a background wait will wake it
     strikes = c.execute("select strikes from participant where room=? and alias=?", (r["id"], alias)).fetchone()[0]
     if strikes >= MAX_STRIKES:
         return reset(c, r["id"], alias)
