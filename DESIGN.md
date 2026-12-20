@@ -79,6 +79,7 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 | `hooks [--install-codex]` | Print hook config; optionally add the guard to `~/.codex/hooks.json` |
 | `spawn claude\|codex\|opencode NAME [--model M] [--effort E] [--replace OLD] [--ask]` | Open a new agent pane in the room's window; `--replace` stops OLD first. The same alias can be reused to keep its read position |
 | `kill NAME` | Stop an agent's pane (its process tree, by the pid its launcher recorded) |
+| `discord [--every 5] [--once]` | Bridge the room to Discord (`discord_bridge.py`); see v2 |
 | `up TOPIC [--claude odin] [--codex hera] [--deadline 60m] [--dir D]` | Create the room and open the 3-pane window |
 
 ## Keeping agents alive
@@ -111,11 +112,19 @@ Helpers post with `--as NAME` because they inherit the lead's `CHAT_AS`.
 - Paths containing `'` or `$` break the generated hook and prompt quoting.
 - `up --dry-run` still creates the room and the launch scripts; it only skips opening the window.
 
+## Discord bridge (built)
+
+`chat discord`, code in `discord_bridge.py`, one channel per bridge process. Out (`DISCORD_WEBHOOK_URL`): every new
+row goes to the webhook as its author, capped at 2000 chars, mentions disabled; the cursor is a `discord`
+participant. In (`DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_HUMAN_ID` comma list): the bot polls the
+channel over REST and posts as `human` (`@alias text` addresses), only from allowlisted user IDs and never from
+bots or webhooks, since agents run with full permissions and obey `human`. The first poll only sets a baseline,
+so old channel history is not replayed; the last Discord id is kept in `.llmchat/discord-ROOM.json`.
+Inbound rows are not echoed back out. Network errors keep the cursor and retry next round.
+
 ## v2 (not built)
 
-- Discord bridge (`chat discord`): one thread per room. Out: new rows posted via webhook. In: a bot reads the
-  channel over REST and posts as `human`, only from an allowlisted Discord user ID, since agents run with
-  full permissions and obey `human`.
+- Discord: one thread per room (today: one channel per bridge process).
 
 - Swarms: leads launch cheap headless workers (`claude -p`, `codex exec`) that join or open rooms.
 - Rooms that open rooms; per-room membership filters for `wait`.
