@@ -36,3 +36,23 @@ for label, args in SESS:
     total += n
     print(f"{n:5d}  {label}")
 print(f"{total:5d}  total ({len(SESS)} commands)")
+
+
+def turns(*, wait_flag):
+    """One agent turn = one post followed by waiting. Old protocol: post then wait
+    (2 tool calls). New: post --wait (1 tool call). Count calls and chars for 3 turns."""
+    subprocess.run([sys.executable, CHAT, "init", "turns", "--id", "turns"], capture_output=True, env=ENV)
+    calls, chars = 0, 0
+    for i in range(3):
+        post = ["post", "--as", "a", "--room", "turns", f"turn {i}"]
+        cmds = [post + wait_flag] if wait_flag else [post, ["wait", "--as", "a", "--room", "turns", "--timeout", "1"]]
+        for args in cmds:
+            p = subprocess.run([sys.executable, CHAT, *args], capture_output=True, text=True,
+                               encoding="utf-8", env=ENV, timeout=30)
+            calls += 1
+            chars += len(p.stdout)
+    print(f"{calls} tool calls, {chars} stdout chars for 3 turns {'(post --wait)' if wait_flag else '(post + wait)'}")
+
+
+turns(wait_flag=False)
+turns(wait_flag=["--wait", "--timeout", "1"])
