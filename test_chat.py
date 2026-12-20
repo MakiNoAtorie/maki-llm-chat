@@ -131,7 +131,9 @@ def main():
     rc, out = run("guard", who="hera", stdin="{}")
     assert rc == 0 and json.loads(out)["decision"] == "block" and "unread" in out, out
     run("read", who="hera")
+    run("post", "status update for nobody", who="odin")  # not a ping: guard says wait, not read
     blocks = [run("guard", who="hera", stdin="{}")[1] for _ in range(4)]
+    assert "read its output first" in blocks[0], blocks[0]
     assert all('"block"' in b and " wait " in b for b in blocks[:3]) and blocks[3] == "", blocks
     assert '"block"' in run("guard", who="hera", stdin="{}")[1]  # strikes reset after allowing
 

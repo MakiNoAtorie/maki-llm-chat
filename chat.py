@@ -186,8 +186,8 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 - read: unread messages (read --all: whole history). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
 - claim C1 --title "..." --sev high --ev path:line --method read|ran. Statuses: {', '.join(STATUSES)}.
   Open or disputed claims keep the room open.{plan}
-- Before editing a file, announce it: post --kind split "I own path/a.py". status lists held files: never
-  edit a file someone else holds.
+- Before editing a file, announce it: post --kind split "I own path/a.py"; post "release" in a split when
+  done. status lists held files: never edit a file someone else holds.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
   position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, or human
@@ -579,10 +579,13 @@ def cmd_guard(c, a):
     if strikes >= MAX_STRIKES:
         return reset(c, r["id"], alias)
     c.execute("update participant set strikes=strikes+1 where room=? and alias=?", (r["id"], alias))
-    n = len(unread(c, r["id"], alias))
-    reason = (f"Chat room {r['id']} is open and you have {n} unread message(s): run {CMD} read --as {alias} --room {r['id']}, then reply."
-              if n else f"Chat room {r['id']} is still open: run {CMD} wait --as {alias} --room {r['id']} and keep going until it is "
-                        f"closed or the deadline passes.")
+    mods = {p[0] for p in c.execute("select alias from participant where room=? and role='moderator'", (r["id"],))}
+    n = sum(pings(alias, m, mods) for m in unread(c, r["id"], alias))  # traffic not for you waits for your next wait
+    reason = (f"Chat room {r['id']} is open and {n} unread message(s) address you: run {CMD} read --as {alias} --room {r['id']}, "
+              f"then reply." if n else
+              f"Chat room {r['id']} is still open. If a background wait just returned, read its output first: it already "
+              f"marked those messages read. Then run {CMD} wait --as {alias} --room {r['id']} and keep going until it is "
+              f"closed or the deadline passes.")
     print(json.dumps({"decision": "block", "reason": reason}))
 
 
