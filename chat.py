@@ -1095,7 +1095,8 @@ def main(argv=None):
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
     add("status").add_argument("--blocking", action="store_true", help="show only claims that prevent closing")
     p = add("close"); p.add_argument("text", nargs="?"); p.add_argument("--force", action="store_true")
-    add("improve", help="start self-improvement mode; reopens a closed room and relaunches its agents")
+    add("improve", help="start self-improvement mode; reopens a closed room and relaunches its agents",
+        description="Moderator or human: post the self-improvement plan; a closed room is reopened for 2 hours and its agents relaunched.")
     p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
     add("export")
     p = add("ui"); p.add_argument("--feed", action="store_true", help="messages only; the input pane types")
