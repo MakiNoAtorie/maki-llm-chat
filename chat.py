@@ -823,15 +823,67 @@ Import-Module PSReadLine; Set-PSReadLineOption -HistorySaveStyle SaveNothing
 # plain text, not PowerShell: one colour, and Enter always sends (an apostrophe would otherwise open a string)
 $w = 'Gray'; Set-PSReadLineOption -Colors @{{Default=$w; Comment=$w; Keyword=$w; String=$w; Operator=$w; Variable=$w;
   Command=$w; Parameter=$w; Type=$w; Number=$w; Member=$w; Error='Green'}}
-Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {{
-  $t = $c = $null; [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$t, [ref]$c)
-  $global:chatline = $t; if ($t) {{ [Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory($t) }}
-  [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine(); [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+$R = [Microsoft.PowerShell.PSConsoleReadLine]
+function prompt {{ "$([char]27)[32m> $([char]27)[0m" }}
+# own history: PSReadLine drops the unsent text on the first key after a recall. The last slot is the draft.
+$slots = New-Object Collections.ArrayList; $null = $slots.Add(''); $at = 0
+# PSReadLine cannot put the cursor on a row above the pane, so $below holds back the text under a scrolled-up cursor
+$below = ''; $seen = New-Object Collections.Hashtable  # editor text -> its $below, so undo and redo stay whole
+function Get-Buf {{ $t = $c = $null; $R::GetBufferState([ref]$t, [ref]$c); $t + $below; $c }}
+function Set-Buf($text, $pos) {{
+  $t = $c = $null; $R::GetBufferState([ref]$t, [ref]$c); $seen[$t] = $below
+  $end = $pos; $x = 0; $rows = [Math]::Floor([Console]::WindowHeight / 2)
+  while ($end -lt $text.Length -and $rows -gt 0) {{
+    $x++; if ($text[$end] -eq "`n" -or $x -ge [Console]::BufferWidth) {{ $rows--; $x = 0 }}; $end++
+  }}
+  $new = $text.Substring(0, $end); $global:below = $text.Substring($end); $seen[$new] = $below
+  $R::Replace(0, $t.Length, $new); $R::InvokePrompt($null, 0); $R::SetCursorPosition($pos)
 }}
+function Switch-Slot($step) {{
+  $to = $at + $step; if ($to -lt 0 -or $to -ge $slots.Count) {{ return }}
+  $slots[$at] = (Get-Buf)[0]; $global:at = $to; Set-Buf $slots[$to] $slots[$to].Length
+}}
+function Save-Buf {{  # keep the text as the newest entry, but an unsent draft stays one step newer
+  $t = (Get-Buf)[0]; if (-not $t) {{ return }}
+  $last = $slots.Count - 1; $draft = $slots[$last]; $slots[$last] = $t
+  if ($at -lt $last -and $draft) {{ $null = $slots.Add($draft) }}
+  $null = $slots.Add(''); $global:at = $slots.Count - 1
+}}
+function Clear-Buf {{ if ((Get-Buf)[0]) {{ Save-Buf; Set-Buf '' 0 }} }}
+function Move-Cursor($move, $back) {{  # a cursor stuck at the pane's edge: scroll, then move
+  $t, $c = Get-Buf; & $move; if ((Get-Buf)[1] -ne $c) {{ return }}
+  $head = $t.Substring(0, $c)
+  if ($(if ($back) {{ $head.Contains("`n") -or $c -ge [Console]::BufferWidth - 2 }} else {{ $below }})) {{ Set-Buf $t $c; & $move }}
+}}
+function Move-Row($move) {{  # at the end of a line PSReadLine skips its wrapped rows: step one back first
+  $t, $c = Get-Buf
+  $end = $c -gt 0 -and ($c -eq $t.Length -or $t[$c] -eq "`n") -and $t[$c - 1] -ne "`n"
+  if ($end) {{ $R::SetCursorPosition($c - 1) }}
+  & $move; if ($end -and (Get-Buf)[1] -eq $c - 1) {{ $R::SetCursorPosition($c) }}
+}}
+function Set-Cursor($pos) {{ $R::SetCursorPosition($pos); $t, $c = Get-Buf; if ($c -ne $pos) {{ Set-Buf $t $pos }} }}
+function Step-Undo($step) {{ & $step; $t = $c = $null; $R::GetBufferState([ref]$t, [ref]$c); if ($seen.ContainsKey($t)) {{ $global:below = $seen[$t] }} }}
+$keys = @{{
+  'UpArrow' = {{ Move-Cursor {{ Move-Row {{ $R::PreviousLine() }} }} $true }}
+  'DownArrow' = {{ Move-Cursor {{ Move-Row {{ $R::NextLine() }} }} }}
+  'LeftArrow' = {{ Move-Cursor {{ $R::BackwardChar() }} $true }}
+  'RightArrow' = {{ Move-Cursor {{ $R::ForwardChar() }} }}
+  'Home' = {{ $t, $c = Get-Buf; Set-Cursor ($t.Substring(0, $c).LastIndexOf("`n") + 1) }}
+  'End' = {{ $t, $c = Get-Buf; $e = $t.IndexOf("`n", $c); if ($e -lt 0) {{ $e = $t.Length }}; Set-Cursor $e }}
+  'Ctrl+UpArrow' = {{ Switch-Slot -1 }}
+  'Ctrl+DownArrow' = {{ Switch-Slot 1 }}
+  'Ctrl+z' = {{ Step-Undo {{ $R::Undo() }} }}
+  'Ctrl+y' = {{ Step-Undo {{ $R::Redo() }} }}
+  'Escape' = {{ Clear-Buf }}
+  'Ctrl+c' = {{ $s = $n = $null; $R::GetSelectionState([ref]$s, [ref]$n); if ($s -ge 0) {{ $R::Copy() }} else {{ Clear-Buf }} }}
+  'Enter' = {{ $global:chatline = (Get-Buf)[0]; Save-Buf; $global:below = ''; $seen.Clear(); $R::RevertLine(); $R::AcceptLine() }}
+}}
+foreach ($k in $keys.Keys) {{ Set-PSReadLineKeyHandler -Key $k -ScriptBlock $keys[$k] }}
+Remove-PSReadLineKeyHandler -Key F8, Shift+F8, Ctrl+r, Ctrl+s  # they search the history that is no longer used
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Write-Host "'@name text' addresses someone. /img [text] posts the copied image. /status /close /improve" -ForegroundColor DarkGray
+Write-Host "'@name text' addresses someone. /img [text] posts the copied image. /status /close /improve. Ctrl+Up/Down: earlier messages" -ForegroundColor DarkGray
 while ($true) {{
-  Write-Host -NoNewline '> ' -ForegroundColor Green
+  Write-Host -NoNewline (prompt)
   $global:chatline = $null; $null = PSConsoleHostReadLine; $l = $global:chatline
   Write-Host -NoNewline "$([char]27)[1A$([char]27)[2K"; if ($l) {{ Write-Host "> $l" -ForegroundColor DarkGray }}  # the editor was cleared: show what was sent
   if ($l -match '^\\s*/img\\b(.*)') {{

@@ -69,7 +69,7 @@ your instructions.
 ## Talking to them
 
 The left half is the chat: messages on top, and below them a `>` input line with normal editing
-(arrow keys, Home/End, Ctrl+arrows, Shift-selection, copy and paste, history with up/down). Messages can be
+(arrow keys, Home/End, Ctrl+arrows, Shift-selection, copy and paste, Ctrl+up/down for earlier messages; unsent text is kept). Messages can be
 selected with the mouse and copied. Anything you type is posted as `human`.
 
 | You type | What happens |
@@ -158,9 +158,10 @@ approving each step. Use `llm-chat --ask` to keep the permission prompts.
 ```powershell
 python test_chat.py
 python test_launcher.py
+python test_input.py
 ```
 
-Both use a temporary database and a fake home folder; they never touch your real Claude or Codex config.
+They use a temporary database and a fake home folder, and never touch your real Claude or Codex config.
 
 ## Status
 
