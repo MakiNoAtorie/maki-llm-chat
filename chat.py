@@ -743,7 +743,8 @@ def launch_line(runtime, alias, settings, model=None, effort=None, ask=False, ro
                 + (f" --{'resume' if resume else 'session-id'} {session}" if session else "")
                 + (f" --model {q(model)}" if model else "") + (f" --effort {effort}" if effort else "") + f" {prompt}")
     if runtime == "codex":
-        return ("codex" + ("" if ask else " --dangerously-bypass-approvals-and-sandbox") + (f" -m {q(model)}" if model else "")
+        # WT 1.25 hung when codex started while the wt command was still splitting panes (2026-12-21)
+        return ("Start-Sleep 2; codex" + ("" if ask else " --dangerously-bypass-approvals-and-sandbox") + (f" -m {q(model)}" if model else "")
                 + (f" -c model_reasoning_effort={effort}" if effort else "") + f" {prompt}")
     # opencode has no Stop hook: only the rules text keeps it from idling.
     # Inline config beats per-agent models in the user's opencode.json, which -m alone does not.
