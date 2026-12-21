@@ -9,6 +9,7 @@ HERE = Path(__file__).resolve()
 CMD = f"python '{HERE.as_posix()}'"  # single quotes work in both bash and PowerShell
 KINDS = ["note", "position", "verify", "split", "draft", "plan", "final", "coverage", "claim", "close"]
 ROLES = ["lead", "helper", "moderator", "human"]
+HUMAN_NAMES = "Maki or Dev"  # how agents address the human, whose alias stays "human"
 TITLE_MAX = 100
 STATUSES = ["open", "agreed", "disputed", "dropped", "conditional", "unverified"]
 OPEN = ("open", "disputed")
@@ -197,6 +198,7 @@ def rules(r, alias, role, others, planner=None):
     dl = f"Deadline {r['deadline'].replace('T', ' ').replace('+00:00', '')} UTC." if r["deadline"] else "No deadline."
     return f"""You are "{alias}" ({role}) in chat room "{r['id']}": {r['topic']}
 {dl} Others: {', '.join(others) or 'nobody yet'}.
+The human posts as "human": call them {HUMAN_NAMES}.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
 - read [--max N | --all | --id N]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads one). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]; without "text" it reads stdin (use that for multiline text: PowerShell 5.1 splits quoted args)
