@@ -220,12 +220,12 @@ def main():
     assert rc == 0 and "modded: zeus" in out, out
     # layout by tree order only: pane ids restart only in a new window, up/left need positions wt lacks yet
     assert "focus-pane" not in out and "move-focus up" not in out and "move-focus left" not in out, out
-    assert out.index("move-focus first") < out.index("modded: hera"), out
+    assert out.index("modded: hera") < out.index("modded: zeus") < out.index("move-focus first"), out  # one column, moderator last
     ps1 = (home / ".llmchat" / "modded-zeus.ps1").read_text(encoding="utf-8-sig")
     assert "--model 'haiku'" in ps1 and "join --as zeus --role moderator" in ps1, ps1
-    # chat area: a read-only feed, then the input pane (PSReadLine) split off it last, so it ends up focused
-    assert out.index("modded: human\"") < out.index("modded: human-input") < out.index("modded: hera"), out
-    assert out.rstrip().endswith("move-focus nextInOrder"), out  # ends on the input pane
+    # chat area on the left: a read-only feed first, then the input pane (PSReadLine) split off it last, so it ends up focused
+    assert out.index("modded: human\"") < out.index("modded: hera") < out.index("modded: human-input"), out
+    assert out.rstrip().endswith("modded-human-input.ps1"), out
     assert "ui --feed" in (home / ".llmchat" / "modded-human.ps1").read_text(encoding="utf-8-sig")
     inp = (home / ".llmchat" / "modded-human-input.ps1").read_text(encoding="utf-8-sig")
     assert "PSConsoleHostReadLine" in inp and "GetImage()" in inp and " send" in inp and "CHAT_AS='human'" in inp, inp
