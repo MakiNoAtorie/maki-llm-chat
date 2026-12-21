@@ -184,7 +184,8 @@ MODERATOR duties. You write no code and edit no files.
 - Never let the room sit idle: when wait times out (exit 2) and all claims are settled, post the next step
   from the brief --to a lead, or ask for the final summary and close.
 - 10 min before the deadline, ask for the final summary to human. Close once every claim is settled and it is posted.
-- Keep posts under 80 words."""
+- Keep posts under 80 words.
+- Never repeat or rephrase a human message: everyone already has it. Post only what you add: an owner, a gap, a conflict."""
 
 
 def rules(r, alias, role, others, planner=None):
@@ -212,6 +213,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, a [plan],
   human or a moderator. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
+- Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.
 - Spare time: challenge agreed claims.
 - Your own subagents (Agent/Task tool, Codex sub-agents) cannot see the room. Before you start one, run
   brief NAME --task "T" (or --claims C1,C2 for a read-only check) and put its output at the top of the subagent's
@@ -240,6 +242,13 @@ def cmd_join(c, a):
     print(rules(r, alias, a.role, others, planner and planner[0]))
 
 
+LONG = 900  # chars; every waiting agent reads a post in full
+
+
+def long_post(body):
+    return f"long post ({len(body)} chars): every waiter reads all of it; put detail in a file and post its path." if len(body) > LONG else ""
+
+
 def cmd_post(c, a):
     r, alias = get_room(c, a), me(a)
     body = (a.text if a.text is not None else sys.stdin.read()).strip()
@@ -259,8 +268,9 @@ def cmd_post(c, a):
                 ids = ", ".join(f"#{i}" for i in pending[-5:])
                 warn = (f"Final #{mid} posted with {len(pending)} unread direct message(s) "
                         f"({ids}). Run read and correct the final if needed.")
-    if warn: print(warn, file=sys.stderr)  # a warning, not a refusal: parallel worktrees legitimately share file names
-    print(mid)
+    print(mid, flush=True)
+    # after the id, so output trimmed to the last lines keeps the warning; not a refusal: worktrees share file names
+    if warn := "\n".join(filter(None, (warn, alias != "human" and long_post(body)))): print(warn, file=sys.stderr, flush=True)
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
 
@@ -332,7 +342,8 @@ def cmd_claim(c, a):
     r, alias = get_room(c, a), me(a)
     with tx(c):
         mid, cid = claim(c, r["id"], alias, a)
-    print(f"{cid} #{mid}")
+    print(f"{cid} #{mid}", flush=True)
+    if a.note and (warn := long_post(a.note)): print(warn, file=sys.stderr, flush=True)
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
 
@@ -372,8 +383,8 @@ def claim(c, rid, alias, a):
         changes.append("ev+" + ", ".join(a.ev))
     if upd:
         c.execute(f"update claim set {', '.join(k + '=?' for k in upd)} where room=? and id=?", (*upd.values(), rid, cid))
-    if not changes: die("nothing changed")
-    body = cid + ": " + ", ".join(changes) + (f"\n{a.note}" if a.note else "")
+    if not changes and not a.note: die("nothing changed")
+    body = cid + ": " + (", ".join(changes) or "note") + (f"\n{a.note}" if a.note else "")
     return post(c, rid, alias, body, "claim", claim=cid), cid
 
 
@@ -429,6 +440,9 @@ def cmd_status(c, a):
 def close(c, rid, alias, text, force):
     role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
     if role not in ("moderator", "human"): die("only a moderator or the human can close")
+    if role == "moderator" and not force:  # a reopened room was closed again before its moderator read why
+        if new := [m["id"] for m in unread(c, rid, alias) if m["author"] == "human"]:
+            die(f"the human posted #{new[-1]} and you have not read it: run read first")
     left = [x["id"] for x in c.execute(f"select id from claim where room=? and status in {OPEN}", (rid,))]
     if left and not force: die(f"claims still open or disputed: {', '.join(left)}. Settle them or use --force.")
     post(c, rid, alias, text or "room closed", "close")
@@ -673,6 +687,10 @@ def cmd_guard(c, a):
     reason = (f"Chat room {r['id']} is open and {n} unread message(s) address you: run {CMD} read --as {alias} --room {r['id']}, "
               f"then reply." if n else f"Chat room {r['id']} is still open: run {CMD} wait --as {alias} --room {r['id']} and keep going until it is "
               f"closed or the deadline passes.")
+    p = c.execute("select role, runtime from participant where room=? and alias=?", (r["id"], alias)).fetchone()
+    if not n and p["runtime"] == "claude":
+        mine = "" if p["role"] == "moderator" else " --mine"
+        reason += f" Only waiting? Run it with{mine} --timeout 0 as a BACKGROUND command and end your turn: idle costs nothing."
     reason += " If a background wait just returned, read its output first: it already marked those messages read."
     print(json.dumps({"decision": "block", "reason": reason}))
 
@@ -989,6 +1007,12 @@ def watch_tick(c, rid, quiet):
     last = c.execute("select * from message where room=? order by id desc limit 1", (rid,)).fetchone()
     if not last or now() - datetime.fromisoformat(last["ts"]) < timedelta(seconds=quiet): return None
     if last["author"] == "watchdog" and last["recipients"] == "human": return None
+    # ponytail: a moderator final to the human means the room waits for them; a lead dying after it goes unpinged
+    wait_id, work_id = c.execute(
+        "select coalesce(max(case when m.kind='final' and m.recipients='human' and p.role='moderator' then m.id end), 0),"
+        " coalesce(max(case when p.role in ('lead', 'human') then m.id end), 0)"
+        " from message m join participant p on p.room=m.room and p.alias=m.author where m.room=?", (rid,)).fetchone()
+    if wait_id > work_id: return None
     if last["author"] == "watchdog":
         to, text = "human", QUIET["human"].format(m=2 * quiet // 60, n=last["id"])
     else:

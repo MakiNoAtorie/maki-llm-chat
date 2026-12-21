@@ -268,6 +268,7 @@ def main():
     test_watch()
     test_planner()
     test_final_warning()
+    test_friction()
     print("ok")
 
 
@@ -287,6 +288,37 @@ def test_final_warning():
     assert code == 0 and f"1 unread direct message(s) (#{mid.strip()})" in out, out
     assert "correction" in run("read", "--room", room, who="bob")[1]
     assert "unread" not in send("updated", "--kind", "final", who="bob")[1]
+
+
+def test_friction():
+    # a moderator cannot close over an unread human message; a note-only claim update posts; late warnings; guard; watchdog
+    os.environ["CHAT_DB"] = ENV["CHAT_DB"]
+    import chat
+    run("init", "fr", "--id", "fr")
+    run("join", "--room", "fr", "--runtime", "claude", who="odin")
+    run("join", "--room", "fr", "--role", "moderator", "--runtime", "claude", who="zeus")
+    run("post", "--room", "fr", "one more task", who="human")
+    rc, out = run("close", "--room", "fr", who="zeus")
+    assert rc == 1 and "have not read" in out, out
+    run("read", "--room", "fr", who="zeus"); run("read", "--room", "fr", who="odin")
+    assert run("claim", "--room", "fr", "--title", "t", who="odin")[0] == 0
+    rc, out = run("claim", "C1", "--room", "fr", "--note", "more detail", who="odin")
+    assert rc == 0 and "C1: note\nmore detail" in run("read", "--all", "--room", "fr", who="obs")[1], out
+    run("post", "--room", "fr", "--kind", "split", "I own a.py", who="zeus")
+    out = run("post", "--room", "fr", "--kind", "split", "I own a.py " + "x" * 900, who="odin")[1].splitlines()
+    assert out[0].isdigit() and "also held by zeus" in out[1] and "long post" in out[2], out
+    run("read", "--room", "fr", who="odin")
+    reason = run("guard", who="odin", CHAT_ROOM="fr")[1]
+    assert "--mine --timeout 0" in reason and "BACKGROUND" in reason, reason
+    run("post", "--room", "fr", "--kind", "final", "--to", "human", "waiting for you", who="zeus")
+    run("post", "--room", "fr", "holding", who="zeus")
+    c = chat.connect()
+    c.execute("update message set ts=? where room='fr'", (chat.iso(chat.now() - chat.timedelta(minutes=6)),))
+    assert chat.watch_tick(c, "fr", 300) is None  # the room waits for the human
+    run("post", "--room", "fr", "back to work", who="odin")
+    c.execute("update message set ts=? where room='fr'", (chat.iso(chat.now() - chat.timedelta(minutes=6)),))
+    assert chat.watch_tick(c, "fr", 300)  # a lead posted since: pings again
+    assert run("close", "--room", "fr", "--force", who="zeus")[0] == 0
 
 
 def test_improve_closed():
