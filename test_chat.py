@@ -110,7 +110,7 @@ def main():
     assert rc == 0 and room == "pr-70-review", room
     for who in ("odin", "hera"):
         rc, out = run("join", who=who)
-        assert rc == 0 and "NEVER end your turn idle" in out and "call them Maki or Dev" in out, out
+        assert rc == 0 and "NEVER end your turn idle" in out and "call them Dev" in out, out
 
     # wait wakes up on a new message, no polling by the agent
     w = subprocess.Popen([sys.executable, CHAT, "wait", "--timeout", "20"], stdout=subprocess.PIPE, text=True,
