@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """llm-chatbox: a local message bus for CLI agents. See DESIGN.md."""
-import argparse, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, textwrap, threading, time, uuid
+import argparse, json, os, re, shutil, signal, sqlite3, subprocess, sys, tempfile, textwrap, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -10,7 +10,7 @@ CMD = f"python '{HERE.as_posix()}'"  # single quotes work in both bash and Power
 KINDS = ["note", "position", "verify", "split", "draft", "plan", "final", "coverage", "claim", "close"]
 ROLES = ["lead", "helper", "moderator", "human"]
 HUMAN_NAMES = "Dev"  # how agents address the human, whose alias stays "human"
-AT_HUMAN = re.compile(rf"(?<![\w@./-])@(?:{HUMAN_NAMES}|human)(?![\w/-])", re.I)
+AT_HUMAN = re.compile(rf"(?<![A-Za-z0-9`])@(?:{HUMAN_NAMES}|human)(?![A-Za-z0-9/`-]|[_.]\w|['’]s)", re.I)
 TITLE_MAX = 100
 STATUSES = ["open", "agreed", "disputed", "dropped", "conditional", "unverified"]
 OPEN = ("open", "disputed")
@@ -120,6 +120,7 @@ def reset(c, rid, alias): c.execute("update participant set strikes=0 where room
 def post(c, rid, author, body, kind="note", to=None, re_=None, claim=None):
     if c.execute("select status from room where id=?", (rid,)).fetchone()[0] == "closed": die(f"room {rid} is closed")
     ensure(c, rid, author)
+    if to: to = ",".join(dict.fromkeys("human" if t.lower() in (HUMAN_NAMES.lower(), "human") else t for t in to.split(",")))
     if author != "human" and AT_HUMAN.search(body) and "human" not in (to or "").split(","): to = f"{to},human" if to else "human"
     cur = c.execute("insert into message(room, ts, author, recipients, kind, re, claim, body) values(?,?,?,?,?,?,?,?)",
                     (rid, iso(now()), author, to, kind, re_, claim, body))
@@ -206,7 +207,8 @@ def rules(r, alias, role, others, planner=None):
 The human posts as "human": call them {HUMAN_NAMES}.
 They skim the room. @{HUMAN_NAMES} in a post (or --to human) highlights it for them, so everything they must see needs it, and nothing else:
   - you need their approval, decision or input: ask the exact question first, with your recommendation;
-  - the summary of what was done, once, when the work is finished: one post for the team, not one per agent.
+  - the summary of what was done, once, when the work is finished: one post for the team, not one per agent
+    (the moderator writes it; without a moderator, the lead who planned).
   Never for acks, plans, progress, claims or talk between agents: there write {HUMAN_NAMES} without the @.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
@@ -462,7 +464,7 @@ def close(c, rid, alias, text, force):
             die(f"no lead has answered the human's plan #{last['id']}: it replaces any earlier request to close")
     left = [x["id"] for x in c.execute(f"select id from claim where room=? and status in {OPEN}", (rid,))]
     if left and not force: die(f"claims still open or disputed: {', '.join(left)}. Settle them or use --force.")
-    post(c, rid, alias, text or "room closed", "close")
+    post(c, rid, alias, text or "room closed", "close", to="human" if text and role == "moderator" else None)
     c.execute("update room set status='closed' where id=?", (rid,))
 
 
@@ -626,7 +628,12 @@ def save_image(folder):
 def cmd_input(c, a):
     """The input pane: posts each message. /img [text] saves the clipboard image under .llmchat/img and posts its path."""
     import editbox
-    box = editbox.Box()
+    for s in (signal.SIGBREAK, signal.SIGINT): signal.signal(s, signal.SIG_IGN)  # ctrl+break must not kill the box
+    if not os.environ.get("CHAT_INPUT_CHILD"):  # restart it here: after ctrl+break PowerShell cannot
+        while True:
+            subprocess.run([sys.executable, str(HERE), "input"], env=dict(os.environ, CHAT_INPUT_CHILD="1"))
+            time.sleep(1)
+    box = editbox.Box(db_path().parent / f"{get_room(c, a, any_open=True)['id']}-input.draft")
     print("\x1b[90m" + wrap("'@name text' addresses someone. /img [text] posts the copied image. /status /close /improve. "
                             "Ctrl+Up/Down: earlier messages. Shift+Enter: new line") + "\x1b[0m")
     while True:
@@ -865,8 +872,8 @@ def label(alias, runtime, model=None):
 
 
 def input_pane():
-    """The human's input box; started again if it ever dies."""
-    return f"$env:PYTHONIOENCODING = 'utf-8'\nwhile ($true) {{ python {q(HERE)} input; Start-Sleep 1 }}"
+    """The human's input box."""
+    return f"$env:PYTHONIOENCODING = 'utf-8'\npython {q(HERE)} input"
 
 
 def pane(db, rid, alias, line, runtime=None, model=None, part=""):
@@ -1027,9 +1034,9 @@ def start_helpers(db, rid):
     if discord_bridge.configured(): background(db, rid, "discord", "discord")
 
 
-QUIET = {"lead": "Room quiet for {m} min. Post your status or next step; if the work is done, ask the human to close.",
+QUIET = {"lead": "Room quiet for {m} min. Post your status or next step; if the work is done, post the summary --to human and ask them to close.",
          "moderator": "Room quiet for {m} min while open. Check status: ping a stalled lead --to them with the next concrete "
-                      "step, or post a summary and close if the work is done.",
+                      "step, or post the summary --to human and close if the work is done.",
          "human": "Room quiet for {m} min and nobody answered my ping (#{n}). A pane may have died: look at the agents, "
                   "restart one with chat restart NAME, or /close."}
 
@@ -1042,7 +1049,7 @@ def watch_tick(c, rid, quiet):
     if last["author"] == "watchdog" and last["recipients"] == "human": return None
     # ponytail: a moderator final to the human means the room waits for them; a lead dying after it goes unpinged
     wait_id, work_id = c.execute(
-        "select coalesce(max(case when m.kind='final' and ','||m.recipients||',' like '%,human,%' and p.role='moderator' then m.id end), 0),"
+        "select coalesce(max(case when m.kind='final' and m.recipients='human' and p.role='moderator' then m.id end), 0),"
         " coalesce(max(case when p.role in ('lead', 'human') then m.id end), 0)"
         " from message m join participant p on p.room=m.room and p.alias=m.author where m.room=?", (rid,)).fetchone()
     if wait_id > work_id: return None

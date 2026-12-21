@@ -8,6 +8,7 @@ k = ctypes.WinDLL("kernel32", use_last_error=True)
 k.CreateFileW.restype = w.HANDLE
 VK = {"up": 38, "down": 40, "home": 36, "end": 35, "left": 37, "bs": 8, "enter": 13, "esc": 27}
 CTRL, SHIFT = 8, 16
+HANDLER = ctypes.WINFUNCTYPE(w.BOOL, w.DWORD)(lambda _: True)  # this test shares the console it breaks
 
 
 def keys(h, *items):
@@ -38,6 +39,23 @@ def test_rows():
             if c == b and text[b - 1] != " ":  # cut inside a word: only if the word fills the whole row
                 assert " " not in text[a:b] and editbox.span(text[a:b + 1]) > width, (text, width, rs)
         assert all(editbox.span(text[a:b].rstrip(" ")) <= width for a, b in rs), (text, width, rs)
+
+
+def test_editor():
+    def ed(text="", slots=("",)):
+        e = editbox.Editor()
+        e.slots, e.at = list(slots), len(slots) - 1
+        for ch in text: e.insert(ch, typing=True)
+        return e
+    e = ed("draft", ["sent", ""])  # a recalled message erased: Enter or Esc goes back to the draft
+    e.switch(-1); e.key("a"); e.key("bs")
+    assert e.take() == "" and e.text == "draft"
+    e = ed("hello"); e.key("a"); e.insert("x", typing=True); e.key("z")
+    assert e.text == "hello"
+    e.key("a"); e.key("bs"); e.take(); e.key("z")  # Enter on an emptied box keeps undo
+    assert e.text == "hello"
+    odd = "10\u00a0000\u202fkm\u3000\U0001f468\u200d\U0001f469 e\u0301"
+    assert ed(odd).text == odd and ed("a\x07b").text == "ab"
 
 
 def test_clipboard():
@@ -94,7 +112,9 @@ def main(part):
 
         def sent(*items):
             n = len(posts())
-            keys(h, *items, "<enter>")
+            keys(h, *items)
+            time.sleep(0.15)  # an Enter right behind typed text counts as pasted
+            keys(h, "<enter>")
             for _ in range(100):
                 if len(posts()) > n: return posts()[-1]
                 time.sleep(0.05)
@@ -109,7 +129,8 @@ def main(part):
             res["up then down"] = (sent(long, "<up>", "<up>", "<down>", "X"), "a" * 63 + "X" + "a" * 37)
             res["up on one row"] = (sent("draft", "<up>", "<up>", "!"), "draft!")
             res["up over line breaks"] = (sent("one", "<s-enter>", "two", "<up>", "X"), "oneX\ntwo")
-            sent("other"); sent("draft!")
+            keys(h, "ends in a line break\r"); time.sleep(0.5)
+            res["a pasted last line break does not send"] = (sent("!"), "ends in a line break\n!")
             words = "the quick brown fox jumps over the lazy sleeping dog"
             keys(h, words)
             want = ["> the quick brown fox jumps over the", "  lazy sleeping dog"]
@@ -141,10 +162,23 @@ def main(part):
             keys(h, huge, "<home>")
             res["tall: the top is on screen"] = (shows(["> " + huge[:37]] + ["  " + huge[i:i + 37] for i in range(37, 444, 37)]),
                                                  ["> " + huge[:37]] + ["  " + huge[i:i + 37] for i in range(37, 444, 37)])
+        if part == "short":
+            box = lambda: int(subprocess.run(["powershell", "-NoProfile", "-Command",
+                f"$a = Get-CimInstance Win32_Process -Filter \"Name like 'python%'\"; $b = ($a | ? ParentProcessId -eq {p.pid}).ProcessId; "
+                "($a | ? ParentProcessId -eq $b).ProcessId"],
+                capture_output=True, text=True).stdout.split()[0])
+            keys(h, "precious"); time.sleep(0.8)
+            first = box()
+            k.SetConsoleCtrlHandler(HANDLER, True)
+            k.GenerateConsoleCtrlEvent(1, 0); time.sleep(0.5)
+            res["ctrl+break does not kill the box"] = (box(), first)
+            os.kill(first, 9)
+            res["the draft survives a crash"] = (shows(["> precious"]), ["> precious"])
+            res["  and can be sent"] = (sent("!"), "precious!")
         return res
     finally:
         k.FreeConsole(); k.AttachConsole(-1)
-        p.kill()
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)  # the pane and its input box
 
 
 if __name__ == "__main__":
@@ -152,7 +186,7 @@ if __name__ == "__main__":
         ps = [subprocess.Popen([sys.executable, __file__, part]) for part in ("short", "tall", "units")]
         sys.exit(any([p.wait() for p in ps]))
     if sys.argv[1] == "units":
-        test_rows(); test_clipboard()
+        test_rows(); test_editor(); test_clipboard()
         sys.exit(print("ok units"))
     res = main(sys.argv[1])
     bad = {n: v for n, v in res.items() if v[0] != v[1]}

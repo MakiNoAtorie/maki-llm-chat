@@ -1,5 +1,5 @@
 """The human's input box (Windows console): wraps between words, scrolls, and never drops unsent text."""
-import ctypes, re, shutil, sys, unicodedata
+import ctypes, json, os, re, shutil, sys, time, unicodedata
 from ctypes import wintypes as w
 
 SHIFT, CTRL, ALT = 0x10, 0x0C, 0x03  # dwControlKeyState masks
@@ -7,7 +7,7 @@ NAMES = {8: "bs", 13: "enter", 27: "esc", 35: "end", 36: "home", 37: "left", 38:
 
 
 def cells(ch):
-    return 0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+    return 0 if unicodedata.category(ch) in ("Mn", "Me", "Cf") or "\U0001f3fb" <= ch <= "\U0001f3ff" else 2 if unicodedata.east_asian_width(ch) in "WF" else 1
 
 
 def span(text): return sum(map(cells, text))
@@ -36,20 +36,21 @@ class Editor:
         self.text, self.pos, self.anchor, self.goal, self.width = "", 0, None, None, 80
         self.slots, self.at = [""], 0  # sent and cleared messages; the last slot is the draft
         self.undo, self.redo, self.typing = [], [], False
+        self.burst = False  # keys arrive faster than anyone types: a paste
 
     def sel(self):
         return (self.pos, self.pos) if self.anchor is None else tuple(sorted((self.anchor, self.pos)))
 
     def replace(self, a, b, new, typing=False):
         if a == b and not new: return
-        if not (typing and self.typing): self.undo.append((self.text, self.pos))
+        if a != b or not (typing and self.typing): self.undo = self.undo[-999:] + [(self.text, self.pos)]
         self.redo.clear()
         self.text, self.pos = self.text[:a] + new + self.text[b:], a + len(new)
-        self.anchor, self.goal, self.typing = None, None, typing and new != " "
+        self.anchor, self.goal, self.typing = None, None, typing and (self.burst or new != " ")
 
     def insert(self, s, typing=False):
         s = s.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
-        self.replace(*self.sel(), "".join(c for c in s if c == "\n" or c.isprintable()), typing)
+        self.replace(*self.sel(), "".join(c for c in s if c == "\n" or unicodedata.category(c) not in ("Cc", "Cs")), typing)
 
     def load(self, text):
         self.text, self.pos, self.anchor, self.goal, self.typing = text, len(text), None, None, False
@@ -63,11 +64,12 @@ class Editor:
 
     def take(self):
         """Empty the box and keep its text as the newest entry; an unsent draft stays one step newer."""
-        text, draft = self.text, self.slots[-1]
+        text, draft, last = self.text, self.slots[-1], self.at == len(self.slots) - 1
+        if not text and last: return ""  # nothing to keep, and undo still works
         if text:
             self.slots[-1:] = [text] + ([draft] if self.at < len(self.slots) - 1 and draft else []) + [""]
         self.at = len(self.slots) - 1
-        self.load("")
+        self.load("" if text else draft)
         return text
 
     def row(self, rs, pos): return max(i for i, (a, _) in enumerate(rs) if a <= pos)
@@ -127,8 +129,12 @@ def clipboard(text=None):
     u.GetClipboardData.restype = k.GlobalAlloc.restype = k.GlobalLock.restype = ctypes.c_void_p
     k.GlobalAlloc.argtypes = [w.UINT, ctypes.c_size_t]
     k.GlobalLock.argtypes = k.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    u.SetClipboardData.restype = ctypes.c_void_p
     u.SetClipboardData.argtypes = [w.UINT, ctypes.c_void_p]
-    if not u.OpenClipboard(None): return ""
+    for _ in range(10):  # another program can hold it for a moment
+        if u.OpenClipboard(None): break
+        time.sleep(0.03)
+    else: return ""
     try:
         if text is None:
             h = u.GetClipboardData(13)  # CF_UNICODETEXT
@@ -139,19 +145,38 @@ def clipboard(text=None):
         data = text.replace("\n", "\r\n").encode("utf-16-le") + b"\0\0"
         h = k.GlobalAlloc(2, len(data))
         ctypes.memmove(k.GlobalLock(h), data, len(data)); k.GlobalUnlock(h)
-        u.EmptyClipboard(); u.SetClipboardData(13, h)
-        return text
+        u.EmptyClipboard()
+        return text if u.SetClipboardData(13, h) else ""
     finally:
         u.CloseClipboard()
 
 
 class Box(Editor):
-    def __init__(self):
+    def __init__(self, file=None):
         super().__init__()
+        self.file, self.saved = file, None
+        try:
+            old = json.loads(file.read_text(encoding="utf-8"))
+            if old and all(isinstance(x, str) for x in old):
+                self.slots, self.at = old, len(old) - 1
+                self.load(old[-1])
+        except (OSError, ValueError, AttributeError, TypeError): pass  # none yet, or unreadable
         self.k = ctypes.WinDLL("kernel32")
         self.k.GetStdHandle.restype = w.HANDLE
         self.hin, self.hout = (w.HANDLE(self.k.GetStdHandle(w.DWORD(n))) for n in (-10, -11))
         self.top, self.cy, self.size, self.high = 0, 0, None, ""
+        self.k.SetConsoleMode(self.hout, 7)  # ANSI codes
+
+    def save(self):
+        """Keep the draft and the last messages on disk: a crash or a closed window must not lose them."""
+        slots = self.slots[:self.at] + [self.text] + self.slots[self.at + 1:]
+        if not self.file or slots == self.saved: return
+        try:
+            tmp = self.file.with_name(self.file.name + ".tmp")
+            tmp.write_text(json.dumps(slots[-100:]), encoding="utf-8")
+            os.replace(tmp, self.file)
+            self.saved = slots
+        except OSError: pass  # tried again at the next pause
 
     def pending(self, ms=0):
         """Is a key press waiting? Drops other events."""
@@ -186,13 +211,19 @@ class Box(Editor):
         sys.stdout.flush()
 
     def read(self):
-        """Edit until Enter; returns the text. Enter with more keys right behind it is a pasted line break."""
+        """Edit until Enter; returns the text. Enter in the middle or at the end of a burst of keys is a pasted line break."""
         self.k.SetConsoleMode(self.hin, 0xC0)  # raw keys (ctrl+c too), mouse selection stays
         self.k.SetConsoleMode(self.hout, 7)
         self.cy = 0
         self.draw()
+        ahead, run = self.pending(), 0  # ahead: typed while the last message was being sent, so Enter there is a real one
         while True:
+            queued = self.pending()
+            run = run + 1 if queued else 0
+            ahead = ahead and queued
+            self.burst = run > 1 and not ahead
             while not self.pending(300):
+                self.save()
                 if shutil.get_terminal_size() != self.size: self.draw()
             ev, n = KeyEvent(), w.DWORD()
             self.k.ReadConsoleInputW(self.hin, ctypes.byref(ev), 1, ctypes.byref(n))
@@ -200,12 +231,14 @@ class Box(Editor):
             altgr = ctrl and ev.state & ALT
             for _ in range(max(ev.repeat, 1)):
                 if ev.vk == 13 or ch in "\r\n":
-                    if ctrl or shift or self.pending(30): self.insert("\n")
+                    if ctrl or shift or not ahead and (self.burst or self.pending(30)): self.insert("\n", typing=self.burst)
                     else:
                         self.pos, self.anchor = 0, None
                         self.draw()
                         sys.stdout.write("\r\x1b[J"); sys.stdout.flush()
-                        return self.take()
+                        text = self.take()
+                        self.save()
+                        return text
                 elif ev.vk in NAMES: self.key(NAMES[ev.vk], ctrl, shift)
                 elif ch >= " " and (not ctrl or altgr):
                     if "\ud800" <= ch < "\udc00": self.high = ch; continue  # first half of an emoji
@@ -214,8 +247,7 @@ class Box(Editor):
                 elif ctrl and ev.vk in (67, 88):  # c, x
                     a, b = self.sel()
                     if a != b:
-                        clipboard(self.text[a:b])
-                        if ev.vk == 88: self.replace(a, b, "")
+                        if clipboard(self.text[a:b]) and ev.vk == 88: self.replace(a, b, "")
                     elif ev.vk == 67: self.take()
                 elif ctrl and ev.vk == 86: self.insert(clipboard())
                 elif ctrl and ev.vk in (65, 89, 90): self.key(chr(ev.vk).lower())

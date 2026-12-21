@@ -228,7 +228,7 @@ def main():
     assert out.rstrip().endswith("modded-human-input.ps1"), out
     assert "ui --feed" in (home / ".llmchat" / "modded-human.ps1").read_text(encoding="utf-8-sig")
     inp = (home / ".llmchat" / "modded-human-input.ps1").read_text(encoding="utf-8-sig")
-    assert " input;" in inp and "CHAT_AS='human'" in inp, inp
+    assert " input" in inp and "CHAT_AS='human'" in inp, inp
     # colour label: pale orange for Haiku tints the pane (OSC 11) and names it; the Claude status line shows it
     assert "]11;rgb:2e/28/23" in ps1 and "245;205;170" in ps1 and " zeus · haiku " in ps1, ps1
     rc, out = run("statusline", stdin='{"model": {"display_name": "Haiku"}}', CHAT_AS="zeus", CHAT_COLOR="245;205;170")
@@ -255,22 +255,6 @@ def main():
     run("restart", "hera2", "--dry-run", who="odin", **sdb)
     assert "--prompt" in (home / ".llmchat" / "smoke-hera2.ps1").read_text(encoding="utf-8-sig")
     assert "use spawn" in run("restart", "nobody", "--dry-run", who="odin", **sdb)[1]
-    test_concurrent()
-    test_cursors()
-    test_resolution()
-    test_discord()
-    test_swarm()
-    test_mine()
-    test_fold_claims()
-    test_read_max()
-    test_improve_closed()
-    test_wrap()
-    test_at_human()
-    test_watch()
-    test_planner()
-    test_final_warning()
-    test_friction()
-    test_close_after_plan()
     print("ok")
 
 
@@ -499,13 +483,14 @@ def test_at_human():
     run("init", "at", "--id", "at")
     for who, text, *more in (("odin", "Merge it? @Dev"), ("odin", "@dev, done", "--to", "hera"), ("hera", "see @human."),
                              ("hera", "Dev said so, mail a@dev.io, npm @dev/x, @developer"), ("human", "I am @Dev"),
-                             ("zeus", "Approve?", "--to", "human", "--kind", "final")):
+                             ("zeus", "Approve?", "--to", "human", "--kind", "final"),
+                             ("odin", "Approve?", "--to", "Dev"), ("odin", "_@Dev_ or done.@Dev"), ("odin", "`@Dev`, @dev.io, @Dev's plan")):
         assert run("post", text, *more, "--room", "at", who=who)[0] == 0
     c = chat.sqlite3.connect(ENV["CHAT_DB"]); c.row_factory = chat.sqlite3.Row
     ms = c.execute("select * from message where room='at' order by id").fetchall()
-    assert [m["recipients"] for m in ms] == ["human", "hera,human", "human", None, None, "human"]
+    assert [m["recipients"] for m in ms] == ["human", "hera,human", "human", None, None, "human", "human", "human", None]
     shown = [chat.feed_text(m, 36) for m in ms]
-    assert ["\x1b[1;30;103m @Dev #" in x for x in shown] == [True] * 3 + [False] * 2 + [True], shown
+    assert ["\x1b[1;30;103m @Dev #" in x for x in shown] == [True] * 3 + [False] * 2 + [True] * 3 + [False], shown
     assert "\x1b[1;30;103m@Dev\x1b[0;97m" in shown[0], shown[0]
     assert "@Dev in a post" in run("join", "--room", "at", who="odin")[1]
 
@@ -573,5 +558,32 @@ def test_planner():
     assert run("wait", "--mine", "--timeout", "1", "--room", "plan", who="bob")[0] == 0  # a plan wakes every lead
 
 
+def rest_a():
+    test_concurrent()
+    test_resolution()
+    test_swarm()
+    test_fold_claims()
+    test_improve_closed()
+    test_at_human()
+    test_planner()
+    test_friction()
+    print("ok")
+
+
+def rest_b():
+    test_cursors()
+    test_discord()
+    test_mine()
+    test_read_max()
+    test_wrap()
+    test_watch()
+    test_final_warning()
+    test_close_after_plan()
+    print("ok")
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1: sys.exit(globals()[sys.argv[1]]())
+    # each part has its own temporary database, so they run at the same time
+    ps = [subprocess.Popen([sys.executable, __file__, part]) for part in ("main", "rest_a", "rest_b")]
+    sys.exit(any([p.wait() for p in ps]))
