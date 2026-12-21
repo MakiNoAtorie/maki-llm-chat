@@ -11,17 +11,17 @@ def items():
 
 
 def test_pick():
-    it = items()  # Opus, DeepSeek and the Haiku moderator start ticked
+    it = items()  # Sol starts first and unticked; Opus, DeepSeek and the Haiku moderator start ticked
     with contextlib.redirect_stdout(io.StringIO()):
         got = launcher.pick(it, ["down", " ", "up", " ", "up", " ", "\r"])
-    assert [x["label"] for x in got] == ["Claude Sonnet", "opencode DeepSeek V4.1 Flash"], got
+    assert [x["label"] for x in got] == ["Codex gpt-6.2-sol", "opencode DeepSeek V4.1 Flash"], got
     with contextlib.redirect_stdout(io.StringIO()):
         assert not launcher.pick(items(), ["\x1b"])
 
 
 def test_count():
     with contextlib.redirect_stdout(io.StringIO()):
-        got = launcher.pick(items(), ["right", "right", "down", "down", "-", "up", "up", "7", "²", "", "\r"])
+        got = launcher.pick(items(), ["down", "right", "right", "down", "down", "-", "up", "up", "7", "²", "", "\r"])
     assert [x["label"] for x in got] == ["Claude Opus"] * 7 + ["Moderator: Claude Haiku"], got
     with contextlib.redirect_stdout(io.StringIO()):  # at most one moderator: ticking Luna unticks Haiku
         mods = launcher.pick(items(), ["up", "5", "up", " ", "\r"])
@@ -57,7 +57,7 @@ def test_two_folders():
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             folder = tempfile.mkdtemp()
-            launcher.launch(items()[:1], folder, dry_run=True)
+            launcher.launch(items()[1:2], folder, dry_run=True)
         ids.append(out.getvalue().split(" -w ")[1].split()[0])
     assert ids[0] != ids[1], ids
     trusted = json.loads((Path(FAKE_HOME) / ".claude.json").read_text())["projects"]
