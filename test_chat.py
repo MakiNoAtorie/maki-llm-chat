@@ -197,8 +197,10 @@ def main():
                                   stdin=json.dumps({"last_assistant_message": text, "agent_transcript_path": str(path)}))
     stop("parser fixed in p.py:3", tr)
     stop("unbriefed answer", tr.parent / "missing.jsonl")
+    (tr.parent / "plain.jsonl").write_text(json.dumps({"message": {"content": "suggest the next prompt"}}) + "\n", encoding="utf-8")
+    stop("plan approved, go ahead", tr.parent / "plain.jsonl")
     out = run("read", "--all", "--room", room, who="hera")[1]
-    assert "sif\nparser fixed in p.py:3" in out and "unbriefed answer" not in out, out  # unbriefed side agents stay out
+    assert "sif\nparser fixed in p.py:3" in out and "unbriefed answer" not in out and "plan approved" not in out, out  # unbriefed side agents stay out
     run("post", "done, see p.py", who="sif", CHAT_ROOM=room)
     stop("done, see p.py", tr)
     assert run("read", "--all", "--room", room, who="hera")[1].count("done, see p.py") == 1  # it posted itself: no echo
