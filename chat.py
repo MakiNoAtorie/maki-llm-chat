@@ -250,6 +250,13 @@ def cmd_post(c, a):
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
         warn = split_clash(c, r["id"], alias, body) if a.kind == "split" and alias != "human" else ""
         mid = post(c, r["id"], alias, body, a.kind, to, a.re)
+        if a.kind == "final":
+            pending = [m["id"] for m in unread(c, r["id"], alias)
+                       if alias in (m["recipients"] or "").split(",")]
+            if pending:
+                ids = ", ".join(f"#{i}" for i in pending[-5:])
+                warn = (f"Final #{mid} posted with {len(pending)} unread direct message(s) "
+                        f"({ids}). Run read and correct the final if needed.")
     if warn: print(warn, file=sys.stderr)  # a warning, not a refusal: parallel worktrees legitimately share file names
     print(mid)
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)

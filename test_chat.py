@@ -265,7 +265,26 @@ def main():
     test_wrap()
     test_watch()
     test_planner()
+    test_final_warning()
     print("ok")
+
+
+def test_final_warning():
+    room = "final-warning"
+    run("init", "summary", "--id", room)
+    def send(*args, who="ann"):
+        return run("post", "--room", room, *args, who=who)
+
+    send("general")
+    send("other", "--to", "bobby")
+    assert "unread" not in send("first", "--kind", "final", who="bob")[1]
+    code, mid = send("correction", "--to", "eve,bob")
+    assert code == 0
+    assert "unread" not in send("note", who="bob")[1]
+    code, out = send("second", "--kind", "final", who="bob")
+    assert code == 0 and f"1 unread direct message(s) (#{mid.strip()})" in out, out
+    assert "correction" in run("read", "--room", room, who="bob")[1]
+    assert "unread" not in send("updated", "--kind", "final", who="bob")[1]
 
 
 def test_improve_closed():
