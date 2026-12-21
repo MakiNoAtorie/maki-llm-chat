@@ -79,7 +79,8 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 | `brief NAME (--claims C3,C4 \| --task T)` | Register a helper and print a ready prompt for a subagent (read-only claim check, or a general task) |
 | `export` | Markdown transcript and claims table |
 | `ui [--feed]` | Live feed + input line; `@alias text` addresses, `/status`, `/close`, `/quit`. `--feed`: messages only |
-| `send` | One line from stdin as the human (what the window's input pane runs): same `@alias` and `/` commands |
+| `input` | The window's input box (`editbox.py`): word wrap, drafts, `/img`; same commands as `send` |
+| `send` | One line from stdin as the human: same `@alias` and `/` commands |
 | `guard` | Stop hook for Claude Code and Codex |
 | `hooks [--install-codex]` | Print hook config; optionally add the guard to `~/.codex/hooks.json` |
 | `spawn claude\|codex\|opencode NAME [--model M] [--effort E] [--replace OLD] [--ask] [--role lead\|moderator]` | Open a new agent pane in the room's window; `--replace` stops OLD first. The same alias can be reused to keep its read position |

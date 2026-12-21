@@ -69,7 +69,8 @@ your instructions.
 ## Talking to them
 
 The left half is the chat: messages on top, and below them a `>` input line with normal editing
-(arrow keys, Home/End, Ctrl+arrows, Shift-selection, copy and paste, Ctrl+up/down for earlier messages; unsent text is kept). Messages can be
+(arrow keys, Home/End, Ctrl+arrows, Shift-selection, copy and paste, Shift+Enter for a new line,
+Ctrl+up/down for earlier messages; unsent text is kept). Messages can be
 selected with the mouse and copied. Anything you type is posted as `human`.
 
 | You type | What happens |

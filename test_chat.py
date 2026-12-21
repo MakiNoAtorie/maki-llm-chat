@@ -223,12 +223,12 @@ def main():
     assert out.index("modded: hera") < out.index("modded: zeus") < out.index("move-focus first"), out  # one column, moderator last
     ps1 = (home / ".llmchat" / "modded-zeus.ps1").read_text(encoding="utf-8-sig")
     assert "--model 'haiku'" in ps1 and "join --as zeus --role moderator" in ps1, ps1
-    # chat area on the left: a read-only feed first, then the input pane (PSReadLine) split off it last, so it ends up focused
+    # chat area on the left: a read-only feed first, then the input pane split off it last, so it ends up focused
     assert out.index("modded: human\"") < out.index("modded: hera") < out.index("modded: human-input"), out
     assert out.rstrip().endswith("modded-human-input.ps1"), out
     assert "ui --feed" in (home / ".llmchat" / "modded-human.ps1").read_text(encoding="utf-8-sig")
     inp = (home / ".llmchat" / "modded-human-input.ps1").read_text(encoding="utf-8-sig")
-    assert "PSConsoleHostReadLine" in inp and "GetImage()" in inp and " send" in inp and "CHAT_AS='human'" in inp, inp
+    assert " input;" in inp and "CHAT_AS='human'" in inp, inp
     # colour label: pale orange for Haiku tints the pane (OSC 11) and names it; the Claude status line shows it
     assert "]11;rgb:2e/28/23" in ps1 and "245;205;170" in ps1 and " zeus · haiku " in ps1, ps1
     rc, out = run("statusline", stdin='{"model": {"display_name": "Haiku"}}', CHAT_AS="zeus", CHAT_COLOR="245;205;170")
@@ -236,7 +236,7 @@ def main():
     settings = json.loads((home / ".llmchat" / "claude-settings.json").read_text())
     assert settings["statusLine"]["command"].endswith(" statusline"), settings
     mdb = dict(CHAT_DB=sdb["CHAT_DB"], CHAT_ROOM="modded")
-    # send: what the input pane runs for each line; '@name' addresses, /status prints and posts nothing
+    # send: posts like the input pane; '@name' addresses, /status prints and posts nothing
     assert run("send", stdin="@zeus see this [image: C:/x.png]\n", who="human", **mdb)[0] == 0
     rc, got = run("send", stdin="/status", who="human", **mdb)
     assert rc == 0 and "zeus" in got, got
