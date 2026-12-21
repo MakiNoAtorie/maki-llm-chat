@@ -268,6 +268,8 @@ def main():
     test_watch()
     test_planner()
     test_final_warning()
+    test_friction()
+    test_close_after_plan()
     print("ok")
 
 
@@ -287,6 +289,63 @@ def test_final_warning():
     assert code == 0 and f"1 unread direct message(s) (#{mid.strip()})" in out, out
     assert "correction" in run("read", "--room", room, who="bob")[1]
     assert "unread" not in send("updated", "--kind", "final", who="bob")[1]
+
+
+def test_friction():
+    # a moderator cannot close over an unread human message; a note-only claim update posts; late warnings; guard; watchdog
+    os.environ["CHAT_DB"] = ENV["CHAT_DB"]
+    import chat
+    run("init", "fr", "--id", "fr")
+    run("join", "--room", "fr", "--runtime", "claude", who="odin")
+    run("join", "--room", "fr", "--role", "moderator", "--runtime", "claude", who="zeus")
+    run("post", "--room", "fr", "one more task", who="human")
+    rc, out = run("close", "--room", "fr", who="zeus")
+    assert rc == 1 and "have not read" in out, out
+    run("read", "--room", "fr", who="zeus"); run("read", "--room", "fr", who="odin")
+    assert run("claim", "--room", "fr", "--title", "t", who="odin")[0] == 0
+    rc, out = run("claim", "C1", "--room", "fr", "--note", "more detail", who="odin")
+    assert rc == 0 and "C1: note\nmore detail" in run("read", "--all", "--room", "fr", who="obs")[1], out
+    run("post", "--room", "fr", "--kind", "split", "zeus rules: hera owns b.py", who="zeus")
+    assert "held files" not in run("status", "--room", "fr", who="odin")[1], "a moderator ruling holds nothing"
+    run("join", "--room", "fr", who="hera")
+    run("post", "--room", "fr", "--kind", "split", "I own a.py", who="hera")
+    assert "already marked read" not in run("join", "--room", "fr", who="newbie")[1]
+    assert "already marked read" in run("join", "--room", "fr", "--runtime", "claude", who="odin")[1]
+    out = run("post", "--room", "fr", "--kind", "split", "I own a.py " + "x" * 900, who="odin")[1].splitlines()
+    assert out[0].isdigit() and "also held by hera" in out[1] and "long post" in out[2], out
+    run("read", "--room", "fr", who="odin")
+    reason = run("guard", who="odin", CHAT_ROOM="fr")[1]
+    assert "--mine --timeout 0" in reason and "BACKGROUND" in reason, reason
+    run("post", "--room", "fr", "--kind", "final", "--to", "human", "waiting for you", who="zeus")
+    run("post", "--room", "fr", "holding", who="zeus")
+    c = chat.connect()
+    c.execute("update message set ts=? where room='fr'", (chat.iso(chat.now() - chat.timedelta(minutes=6)),))
+    assert chat.watch_tick(c, "fr", 300) is None  # the room waits for the human
+    run("post", "--room", "fr", "back to work", who="odin")
+    c.execute("update message set ts=? where room='fr'", (chat.iso(chat.now() - chat.timedelta(minutes=6)),))
+    assert chat.watch_tick(c, "fr", 300)  # a lead posted since: pings again
+    ping = chat.watch_tick(c, "fr", 300)
+    assert ping is None  # just pinged
+    c.execute("update message set ts=? where room='fr'", (chat.iso(chat.now() - chat.timedelta(minutes=6)),))
+    beats = [chat.waiting_file("fr", x) for (x,) in c.execute("select alias from participant where room='fr' and role in ('lead', 'moderator')")]
+    for b in beats: b.touch()
+    assert chat.watch_tick(c, "fr", 300) is None  # everyone is in a live wait: no 'a pane may have died'
+    for b in beats: b.unlink()
+    assert chat.watch_tick(c, "fr", 300)  # nobody waiting: the human is told
+    assert run("close", "--room", "fr", "--force", who="zeus")[0] == 0
+
+
+def test_close_after_plan():
+    # a moderator that already read the human's new plan still cannot close before a lead answers it
+    run("init", "cp", "--id", "cp")
+    run("join", "--room", "cp", who="odin"); run("join", "--room", "cp", "--role", "moderator", who="zeus")
+    run("post", "--room", "cp", "--kind", "plan", "new task", who="human")
+    run("read", "--room", "cp", who="zeus")
+    rc, out = run("close", "--room", "cp", who="zeus")
+    assert rc == 1 and "no lead has answered" in out, out
+    run("post", "--room", "cp", "ack", who="odin")
+    run("read", "--room", "cp", who="zeus")
+    assert run("close", "--room", "cp", who="zeus")[0] == 0
 
 
 def test_improve_closed():

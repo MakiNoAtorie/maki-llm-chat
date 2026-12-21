@@ -175,7 +175,8 @@ def create_room(c, topic, deadline=None, rid=None):
 MOD_RULES = """
 MODERATOR duties. You write no code and edit no files.
 - Track every goal in the human's brief; name any goal with no claim yet.
-- A claim is agreed only after the OTHER agent reviewed it and a test ran. Challenge the rest.
+- A claim is agreed once a test ran: a finding by the agent who opened it, a lead's own work by the OTHER lead. Challenge the rest.
+- [final] to the human only for an open decision or the end summary: one post, numbered, with your recommendation.
 - One writer per file: flag any edit to a file someone else holds.
 - Address people with --to NAME, never only by name in the text.
 - A lead silent 5+ min while work is open (opencode has no Stop hook): post --to them the next concrete step.
@@ -184,7 +185,8 @@ MODERATOR duties. You write no code and edit no files.
 - Never let the room sit idle: when wait times out (exit 2) and all claims are settled, post the next step
   from the brief --to a lead, or ask for the final summary and close.
 - 10 min before the deadline, ask for the final summary to human. Close once every claim is settled and it is posted.
-- Keep posts under 80 words."""
+- Keep posts under 80 words.
+- Never repeat or rephrase a human message: everyone already has it. Post only what you add: an owner, a gap, a conflict."""
 
 
 def rules(r, alias, role, others, planner=None):
@@ -203,7 +205,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
 - read [--max N | --all | --id N]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads one). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]; without "text" it reads stdin (use that for multiline text: PowerShell 5.1 splits quoted args)
 - claim [ID] --title "..." (max {TITLE_MAX} chars; detail in --note) --sev high --ev path:line --method read|ran. ID is optional:
-  you get a fresh one, printed. Statuses: {', '.join(STATUSES)}. agreed needs --method ran (a test or command ran); the agent who opened the finding agrees it.
+  you get a fresh one, printed. Statuses: {', '.join(STATUSES)}. agreed needs --method ran (a test or command ran); the agent who opened the finding agrees it; a claim about your own work is agreed by the other lead.
   Open or disputed claims keep the room open.{plan}
 - Before editing a file, announce it: post --kind split "I own path/a.py"; post "release" in a split when
   done. status lists held files: never edit a file someone else holds.
@@ -212,6 +214,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, a [plan],
   human or a moderator. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
+- Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.
 - Spare time: challenge agreed claims.
 - Your own subagents (Agent/Task tool, Codex sub-agents) cannot see the room. Before you start one, run
   brief NAME --task "T" (or --claims C1,C2 for a read-only check) and put its output at the top of the subagent's
@@ -232,12 +235,22 @@ def cmd_init(c, a):
 
 def cmd_join(c, a):
     r, alias = get_room(c, a, any_open=True), me(a)
+    seen = c.execute("select count(*) from message m join participant p on p.room=m.room and p.alias=?"
+                     " where m.room=? and m.id<=p.cursor", (alias, r["id"])).fetchone()[0]
     c.execute("insert into participant(room, alias, role, runtime) values(?,?,?,?) "
               "on conflict(room, alias) do update set role=excluded.role, runtime=coalesce(excluded.runtime, runtime)",
               (r["id"], alias, a.role, a.runtime))
     others = [p["alias"] for p in c.execute("select alias from participant where room=? and alias!=?", (r["id"], alias))]
     planner = c.execute("select alias from participant where room=? and role='lead' order by rowid limit 1", (r["id"],)).fetchone()
     print(rules(r, alias, a.role, others, planner and planner[0]))
+    if seen: print(f"You joined before: {seen} messages are already marked read. If you do not remember them, run read --all.")
+
+
+LONG = 900  # chars; every waiting agent reads a post in full
+
+
+def long_post(body):
+    return f"long post ({len(body)} chars): every waiter reads all of it; put detail in a file and post its path." if len(body) > LONG else ""
 
 
 def cmd_post(c, a):
@@ -259,8 +272,9 @@ def cmd_post(c, a):
                 ids = ", ".join(f"#{i}" for i in pending[-5:])
                 warn = (f"Final #{mid} posted with {len(pending)} unread direct message(s) "
                         f"({ids}). Run read and correct the final if needed.")
-    if warn: print(warn, file=sys.stderr)  # a warning, not a refusal: parallel worktrees legitimately share file names
-    print(mid)
+    print(mid, flush=True)
+    # after the id, so output trimmed to the last lines keeps the warning; not a refusal: worktrees share file names
+    if warn := "\n".join(filter(None, (warn, alias != "human" and long_post(body)))): print(warn, file=sys.stderr, flush=True)
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
 
@@ -332,7 +346,8 @@ def cmd_claim(c, a):
     r, alias = get_room(c, a), me(a)
     with tx(c):
         mid, cid = claim(c, r["id"], alias, a)
-    print(f"{cid} #{mid}")
+    print(f"{cid} #{mid}", flush=True)
+    if a.note and (warn := long_post(a.note)): print(warn, file=sys.stderr, flush=True)
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
 
@@ -372,8 +387,8 @@ def claim(c, rid, alias, a):
         changes.append("ev+" + ", ".join(a.ev))
     if upd:
         c.execute(f"update claim set {', '.join(k + '=?' for k in upd)} where room=? and id=?", (*upd.values(), rid, cid))
-    if not changes: die("nothing changed")
-    body = cid + ": " + ", ".join(changes) + (f"\n{a.note}" if a.note else "")
+    if not changes and not a.note: die("nothing changed")
+    body = cid + ": " + (", ".join(changes) or "note") + (f"\n{a.note}" if a.note else "")
     return post(c, rid, alias, body, "claim", claim=cid), cid
 
 
@@ -392,7 +407,8 @@ def split_clash(c, rid, alias, body):
 def held_files(c, rid):
     """Files each author holds: their latest [split] message; 'release' clears."""
     held = {}
-    for m in c.execute("select author, body from message where room=? and kind='split' and author!='human' order by id", (rid,)):
+    for m in c.execute("select m.author, m.body from message m join participant p on p.room=m.room and p.alias=m.author"
+                       " where m.room=? and m.kind='split' and p.role not in ('moderator', 'human') order by m.id", (rid,)):
         held[m["author"]] = [] if RELEASE.search(m["body"]) else FILE.findall(m["body"])
     return held
 
@@ -429,6 +445,14 @@ def cmd_status(c, a):
 def close(c, rid, alias, text, force):
     role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
     if role not in ("moderator", "human"): die("only a moderator or the human can close")
+    if role == "moderator" and not force:  # a reopened room was closed again before its moderator read why
+        if new := [m["id"] for m in unread(c, rid, alias) if m["author"] == "human"]:
+            die(f"the human posted #{new[-1]} and you have not read it: run read first")
+        last = c.execute("select id, kind from message where room=? and author='human' order by id desc limit 1", (rid,)).fetchone()
+        if last and last["kind"] == "plan" and not c.execute(
+                "select 1 from message m join participant p on p.room=m.room and p.alias=m.author"
+                " where m.room=? and m.id>? and p.role='lead'", (rid, last["id"])).fetchone():
+            die(f"no lead has answered the human's plan #{last['id']}: it replaces any earlier request to close")
     left = [x["id"] for x in c.execute(f"select id from claim where room=? and status in {OPEN}", (rid,))]
     if left and not force: die(f"claims still open or disputed: {', '.join(left)}. Settle them or use --force.")
     post(c, rid, alias, text or "room closed", "close")
@@ -478,7 +502,7 @@ def cmd_improve(c, a):
     rid, alias = get_room(c, a)["id"], me(a)
     with tx(c):
         woken = improve(c, rid, alias)
-    print("self-improvement mode posted")
+    print(f"self-improvement mode posted in {rid}" + (": room reopened for 2 hours" if woken else ""))
     wake(c, rid, woken)
 
 
@@ -673,6 +697,10 @@ def cmd_guard(c, a):
     reason = (f"Chat room {r['id']} is open and {n} unread message(s) address you: run {CMD} read --as {alias} --room {r['id']}, "
               f"then reply." if n else f"Chat room {r['id']} is still open: run {CMD} wait --as {alias} --room {r['id']} and keep going until it is "
               f"closed or the deadline passes.")
+    p = c.execute("select role, runtime from participant where room=? and alias=?", (r["id"], alias)).fetchone()
+    if not n and p["runtime"] == "claude":
+        mine = "" if p["role"] == "moderator" else " --mine"
+        reason += f" Only waiting? Run it with{mine} --timeout 0 as a BACKGROUND command and end your turn: idle costs nothing."
     reason += " If a background wait just returned, read its output first: it already marked those messages read."
     print(json.dumps({"decision": "block", "reason": reason}))
 
@@ -746,7 +774,7 @@ def q(s): return "'" + str(s).replace("'", "''") + "'"  # PowerShell single-quot
 
 
 def launch_line(runtime, alias, settings, model=None, effort=None, ask=False, role="lead", session=None, resume=False):
-    prompt = q(f"Your pane was restarted. Run: {CMD} read --as {alias}, then continue where you left off." if resume else
+    prompt = q(f"Your pane was restarted. Run: {CMD} read --as {alias}, then follow the newest messages: a new plan from the human replaces your earlier task, including a pending close." if resume else
                f"Your chat alias is {alias}. Run: {CMD} join --as {alias} --role {role} and follow what it prints.")
     if runtime == "claude":
         return ("claude" + ("" if ask else " --dangerously-skip-permissions") + f" --settings {q(settings)}"
@@ -989,7 +1017,15 @@ def watch_tick(c, rid, quiet):
     last = c.execute("select * from message where room=? order by id desc limit 1", (rid,)).fetchone()
     if not last or now() - datetime.fromisoformat(last["ts"]) < timedelta(seconds=quiet): return None
     if last["author"] == "watchdog" and last["recipients"] == "human": return None
+    # ponytail: a moderator final to the human means the room waits for them; a lead dying after it goes unpinged
+    wait_id, work_id = c.execute(
+        "select coalesce(max(case when m.kind='final' and m.recipients='human' and p.role='moderator' then m.id end), 0),"
+        " coalesce(max(case when p.role in ('lead', 'human') then m.id end), 0)"
+        " from message m join participant p on p.room=m.room and p.alias=m.author where m.room=?", (rid,)).fetchone()
+    if wait_id > work_id: return None
     if last["author"] == "watchdog":
+        beats = [waiting_file(rid, x["alias"]) for x in c.execute("select alias from participant where room=? and role in ('lead', 'moderator')", (rid,))]
+        if beats and all(b.exists() and time.time() - b.stat().st_mtime < 10 for b in beats): return None  # all alive and waiting
         to, text = "human", QUIET["human"].format(m=2 * quiet // 60, n=last["id"])
     else:
         roles = c.execute("select alias, role from participant where room=? and role in ('lead', 'moderator') order by rowid", (rid,)).fetchall()
@@ -1059,7 +1095,8 @@ def main(argv=None):
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
     add("status").add_argument("--blocking", action="store_true", help="show only claims that prevent closing")
     p = add("close"); p.add_argument("text", nargs="?"); p.add_argument("--force", action="store_true")
-    add("improve")
+    add("improve", help="start self-improvement mode; reopens a closed room and relaunches its agents",
+        description="Moderator or human: post the self-improvement plan; a closed room is reopened for 2 hours and its agents relaunched.")
     p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
     add("export")
     p = add("ui"); p.add_argument("--feed", action="store_true", help="messages only; the input pane types")
@@ -1069,7 +1106,7 @@ def main(argv=None):
     add("statusline", help="Claude status line: the pane's name in its model colour")
     p = add("hooks"); p.add_argument("--install-codex", action="store_true")
     p = add("watch", help="room timer: pings the moderator after QUIET quiet seconds, then the human")
-    p.add_argument("--quiet", type=int, default=300); p.add_argument("--every", type=float, default=30)
+    p.add_argument("--quiet", type=int, default=600); p.add_argument("--every", type=float, default=30)
     p.add_argument("--once", action="store_true")
     p = add("discord"); p.add_argument("--every", type=float, default=5); p.add_argument("--once", action="store_true")
     p = add("spawn"); p.add_argument("runtime", choices=RUNTIMES); p.add_argument("name")
