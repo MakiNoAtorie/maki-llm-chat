@@ -265,6 +265,7 @@ def main():
     test_read_max()
     test_improve_closed()
     test_wrap()
+    test_at_human()
     test_watch()
     test_planner()
     test_final_warning()
@@ -491,6 +492,22 @@ def test_swarm():
     try: swarm.run(c, "nope", "odin", "claude", "w2", "x"); assert False
     except SystemExit: pass
     assert not c.execute("select 1 from participant where room='nope'").fetchone()
+
+
+def test_at_human():
+    import chat
+    run("init", "at", "--id", "at")
+    for who, text, *more in (("odin", "Merge it? @Dev"), ("odin", "@dev, done", "--to", "hera"), ("hera", "see @human."),
+                             ("hera", "Dev said so, mail a@dev.io, npm @dev/x, @developer"), ("human", "I am @Dev"),
+                             ("zeus", "Approve?", "--to", "human", "--kind", "final")):
+        assert run("post", text, *more, "--room", "at", who=who)[0] == 0
+    c = chat.sqlite3.connect(ENV["CHAT_DB"]); c.row_factory = chat.sqlite3.Row
+    ms = c.execute("select * from message where room='at' order by id").fetchall()
+    assert [m["recipients"] for m in ms] == ["human", "hera,human", "human", None, None, "human"]
+    shown = [chat.feed_text(m, 36) for m in ms]
+    assert ["\x1b[1;30;103m @Dev #" in x for x in shown] == [True] * 3 + [False] * 2 + [True], shown
+    assert "\x1b[1;30;103m@Dev\x1b[0;97m" in shown[0], shown[0]
+    assert "@Dev in a post" in run("join", "--room", "at", who="odin")[1]
 
 
 def test_discord():

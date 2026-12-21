@@ -10,6 +10,7 @@ CMD = f"python '{HERE.as_posix()}'"  # single quotes work in both bash and Power
 KINDS = ["note", "position", "verify", "split", "draft", "plan", "final", "coverage", "claim", "close"]
 ROLES = ["lead", "helper", "moderator", "human"]
 HUMAN_NAMES = "Dev"  # how agents address the human, whose alias stays "human"
+AT_HUMAN = re.compile(rf"(?<![\w@./-])@(?:{HUMAN_NAMES}|human)(?![\w/-])", re.I)
 TITLE_MAX = 100
 STATUSES = ["open", "agreed", "disputed", "dropped", "conditional", "unverified"]
 OPEN = ("open", "disputed")
@@ -119,6 +120,7 @@ def reset(c, rid, alias): c.execute("update participant set strikes=0 where room
 def post(c, rid, author, body, kind="note", to=None, re_=None, claim=None):
     if c.execute("select status from room where id=?", (rid,)).fetchone()[0] == "closed": die(f"room {rid} is closed")
     ensure(c, rid, author)
+    if author != "human" and AT_HUMAN.search(body) and "human" not in (to or "").split(","): to = f"{to},human" if to else "human"
     cur = c.execute("insert into message(room, ts, author, recipients, kind, re, claim, body) values(?,?,?,?,?,?,?,?)",
                     (rid, iso(now()), author, to, kind, re_, claim, body))
     reset(c, rid, author)
@@ -176,7 +178,8 @@ MOD_RULES = """
 MODERATOR duties. You write no code and edit no files.
 - Track every goal in the human's brief; name any goal with no claim yet.
 - A claim is agreed once a test ran: a finding by the agent who opened it, a lead's own work by the OTHER lead. Challenge the rest.
-- [final] to the human only for an open decision or the end summary: one post, numbered, with your recommendation.
+- [final] --to human only for an open decision or the end summary: one post, numbered, with your recommendation. You post the
+  team's end summary. If a lead uses @Dev for anything else, tell that lead to stop.
 - One writer per file: flag any edit to a file someone else holds.
 - Address people with --to NAME, never only by name in the text.
 - A lead silent 5+ min while work is open (opencode has no Stop hook): post --to them the next concrete step.
@@ -201,6 +204,10 @@ def rules(r, alias, role, others, planner=None):
     return f"""You are "{alias}" ({role}) in chat room "{r['id']}": {r['topic']}
 {dl} Others: {', '.join(others) or 'nobody yet'}.
 The human posts as "human": call them {HUMAN_NAMES}.
+They skim the room. @{HUMAN_NAMES} in a post (or --to human) highlights it for them, so everything they must see needs it, and nothing else:
+  - you need their approval, decision or input: ask the exact question first, with your recommendation;
+  - the summary of what was done, once, when the work is finished: one post for the team, not one per agent.
+  Never for acks, plans, progress, claims or talk between agents: there write {HUMAN_NAMES} without the @.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
 - read [--max N | --all | --id N]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads one). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]; without "text" it reads stdin (use that for multiline text: PowerShell 5.1 splits quoted args)
@@ -561,6 +568,16 @@ def wrap(text, width=None):
                      for line in text.split("\n"))
 
 
+def feed_text(m, color):
+    """A message as the feed shows it; one addressed to the human stands out."""
+    if m["author"] == "human" or "human" not in (m["recipients"] or "").split(","): return f"\x1b[{color}m{wrap(fmt(m))}\x1b[0m\n"
+    head, body = fmt(m).rstrip("\n").split("\n", 1)
+    width = shutil.get_terminal_size().columns - 2
+    out = [f"\x1b[1;30;103m {line}\x1b[K\x1b[0m" for line in wrap(f"@{HUMAN_NAMES} {head}", width).split("\n")]
+    out += ["\x1b[93m▌\x1b[97m " + AT_HUMAN.sub("\x1b[1;30;103m\\g<0>\x1b[0;97m", line) + "\x1b[0m" for line in wrap(body, width).split("\n")]
+    return "\n".join(out) + "\n\n"
+
+
 def say(c, rid, alias, line):
     """One line from the human: a /command or a post. Returns False on /quit."""
     line = line.strip()
@@ -644,7 +661,7 @@ def cmd_ui(c, a):
             try:
                 for m in conn.execute("select * from message where room=? and id>? order by id", (rid, last)).fetchall():
                     with lock:
-                        sys.stdout.write(f"\r\x1b[2K\x1b[{colors[sum(map(ord, m['author'])) % len(colors)]}m{wrap(fmt(m))}\x1b[0m\n"
+                        sys.stdout.write("\r\x1b[2K" + feed_text(m, colors[sum(map(ord, m['author'])) % len(colors)])
                                          + prompt + "".join(buf))
                         sys.stdout.flush()
                     last = m["id"]
@@ -1025,7 +1042,7 @@ def watch_tick(c, rid, quiet):
     if last["author"] == "watchdog" and last["recipients"] == "human": return None
     # ponytail: a moderator final to the human means the room waits for them; a lead dying after it goes unpinged
     wait_id, work_id = c.execute(
-        "select coalesce(max(case when m.kind='final' and m.recipients='human' and p.role='moderator' then m.id end), 0),"
+        "select coalesce(max(case when m.kind='final' and ','||m.recipients||',' like '%,human,%' and p.role='moderator' then m.id end), 0),"
         " coalesce(max(case when p.role in ('lead', 'human') then m.id end), 0)"
         " from message m join participant p on p.room=m.room and p.alias=m.author where m.room=?", (rid,)).fetchone()
     if wait_id > work_id: return None

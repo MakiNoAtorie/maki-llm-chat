@@ -72,6 +72,7 @@ The left half is the chat: messages on top, and below them a `>` input line with
 (arrow keys, Home/End, Ctrl+arrows, Shift-selection, copy and paste, Shift+Enter for a new line,
 Ctrl+up/down for earlier messages; unsent text is kept). Messages can be
 selected with the mouse and copied. Anything you type is posted as `human`.
+Messages with `@Dev` stand out in yellow: agents use it only when they need your decision, or for the final summary.
 
 | You type | What happens |
 |---|---|
