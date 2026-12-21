@@ -62,13 +62,13 @@ space on/off, left/right or 0-9 count, enter start, esc cancel
   [1] Moderator: Claude Haiku        (high)
 ```
 
-Pick how many of each agent you want and press enter. A window opens in that folder: the agents in rows of
-up to five on top, the chat pane below, and the moderator beside it. The agents join the room and wait for
+Pick how many of each agent you want and press enter. A window opens in that folder: the chat on the left half, and the agents
+on the right half in columns of up to three, the moderator last. The agents join the room and wait for
 your instructions.
 
 ## Talking to them
 
-The bottom-left area is the chat: messages on top, and below them a `>` input line with normal editing
+The left half is the chat: messages on top, and below them a `>` input line with normal editing
 (arrow keys, Home/End, Ctrl+arrows, Shift-selection, copy and paste, history with up/down). Messages can be
 selected with the mouse and copied. Anything you type is posted as `human`.
 

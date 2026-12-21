@@ -929,28 +929,26 @@ def cmd_spawn(c, a):
 
 
 def window_cmd(db, rid, agents, mod=None, ask=False, me="human", ap=None):
-    """wt command for a room: agents on top in rows of at most 5, chat pane below, moderator beside the chat pane.
-    The window is named after the room so spawn can add panes to it later."""
+    """wt command for a room: chat feed and input on the left half, agents (moderator last) on the right half
+    in columns of at most 3 rows. The window is named after the room so spawn can add panes to it later."""
     ap = ap or (lambda x: agent_pane(db, rid, x["alias"], x["runtime"], x.get("model"), x.get("effort"), ask, x.get("role", "lead")))
     split = lambda d, k, x: [";", "split-pane", d, "-s", f"{k / (k + 1):.3f}", *ap(x)]  # new pane takes k/(k+1): equal parts
-    cmd = ["wt", "-w", rid, "new-tab", *ap(agents[0]),
-           ";", "split-pane", "-H", "-s", "0.35", *pane(db, rid, me, f"python {q(HERE)} ui --feed")]
-    if mod: cmd += [";", "split-pane", "-V", "-s", "0.45", *ap(mod), ";", "move-focus", "first", ";", "move-focus", "nextInOrder"]  # back to the chat feed (previousInOrder does nothing)
-    # 0.4: wt silently drops a split smaller than about 3 rows, and 0.25 of a default window was
-    cmd += [";", "split-pane", "-H", "-s", "0.4", *pane(db, rid, me, input_pane(db), part="-input")]
-    n = len(agents); rows = -(-n // 5)
-    sizes = [n // rows + (r < n % rows) for r in range(rows)]
-    starts = [sum(sizes[:r]) for r in range(rows)]
+    agents = agents + ([mod] if mod else [])
+    n = len(agents); cols = -(-n // 3)
+    sizes = [n // cols + (i < n % cols) for i in range(cols)]
+    starts = [sum(sizes[:i]) for i in range(cols)]
+    cmd = ["wt", "-w", rid, "new-tab", *pane(db, rid, me, f"python {q(HERE)} ui --feed"),
+           ";", "split-pane", "-V", "-s", "0.5", *ap(agents[0])]
     # Panes are reached by tree order (first, nextInOrder): ids only start at 0 in a new window, not in a new tab,
-    # and up/left need positions wt has not laid out yet. Each row start splits off the one above it, so with
-    # rows still unfilled the order is agent 0, row 1 start, row 2 start, ...; rows fill from the bottom up.
-    cmd += [";", "move-focus", "first"]
-    for r in range(1, rows): cmd += split("-H", rows - r, agents[starts[r]])
-    for r in reversed(range(rows)):
-        if r < rows - 1: cmd += [";", "move-focus", "first"] + [";", "move-focus", "nextInOrder"] * r
-        for j in range(1, sizes[r]): cmd += split("-V", sizes[r] - j, agents[starts[r] + j])
-    # leave the input pane focused: in tree order it comes right after the agents and the chat feed
-    return cmd + [";", "move-focus", "first"] + [";", "move-focus", "nextInOrder"] * (n + 1)
+    # and up/left need positions wt has not laid out yet. Each column start splits off the one before it, so the
+    # order is feed, column 0 start, column 1 start, ...; columns fill from the last one so earlier starts keep their place.
+    for i in range(1, cols): cmd += split("-V", cols - i, agents[starts[i]])
+    for i in reversed(range(cols)):
+        if i < cols - 1: cmd += [";", "move-focus", "first"] + [";", "move-focus", "nextInOrder"] * (i + 1)
+        for j in range(1, sizes[i]): cmd += split("-H", sizes[i] - j, agents[starts[i] + j])
+    # 0.4: wt silently drops a split smaller than about 3 rows, and 0.25 of a default window was
+    # the input pane splits off the feed and keeps the focus
+    return cmd + [";", "move-focus", "first", ";", "split-pane", "-H", "-s", "0.4", *pane(db, rid, me, input_pane(db), part="-input")]
 
 
 def background(db, rid, alias, *args):

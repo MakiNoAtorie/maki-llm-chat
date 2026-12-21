@@ -29,10 +29,11 @@ def test_count():
     out, d = io.StringIO(), tempfile.mkdtemp()
     with contextlib.redirect_stdout(out):
         launcher.launch(got, d, dry_run=True)
-    cmd = out.getvalue()  # 7 agents in rows of 4 and 3
-    assert cmd.count("split-pane -H") == 3 and "-s 0.750" in cmd, cmd
-    # row 2 (tyr, frigg, baldur) is filled first, then back to the first pane for row 1 (thor, freya, loki)
-    assert cmd.index(": tyr") < cmd.index(": frigg") < cmd.index(": thor") < cmd.index(": loki"), cmd
+    cmd = out.getvalue()  # feed | 7 agents + moderator in columns of 3, 3, 2; input under the feed
+    assert cmd.count("split-pane -V") == 3 and cmd.count("split-pane -H") == 6 and "-V -s 0.5 " in cmd, cmd
+    # column starts first (odin, loki, baldur), then the last column fills first (zeus), back to column 0 (thor, freya)
+    assert cmd.index(": loki") < cmd.index(": baldur") < cmd.index(": zeus") < cmd.index(": tyr") < cmd.index(": thor"), cmd
+    assert cmd.rstrip().split(" ; ")[-1].startswith("split-pane -H -s 0.4"), cmd  # the input pane opens last and keeps the focus
 
 
 def test_command():
@@ -44,7 +45,7 @@ def test_command():
     assert [x["alias"] for x in chosen] == ["odin", "thor", "kitsune", "zeus"]  # Norse for Claude, Japanese for opencode
     rid = d.rsplit("\\", 1)[-1].lower().replace("_", "-")
     for a in ("odin", "thor", "kitsune", "zeus", "human"): assert f"{rid}: {a}" in cmd, (a, rid, cmd)
-    assert "-s 0.667" in cmd and "-s 0.500" in cmd, cmd  # three agents, equal widths
+    assert "-V -s 0.500" in cmd and "-H -s 0.500" in cmd and "0.667" not in cmd, cmd  # two columns of two, equal
     zeus = open(f"{d}/.llmchat/{rid}-zeus.ps1", encoding="utf-8-sig").read()
     assert "--role moderator" in zeus and "--model 'haiku'" in zeus and "--session-id" in zeus, zeus
     assert json.load(open(f"{d}/.llmchat/{rid}-zeus.json"))["session"] in zeus  # restart resumes this session

@@ -156,7 +156,7 @@ can share a channel. Known limit: two bridged rooms on one channel both take eac
 
 `python launcher.py --install` writes `llm-chat.cmd` into `%LOCALAPPDATA%\Microsoft\WindowsApps` (on PATH).
 The picker reads `agents.json` next to launcher.py (written from defaults on first run, ticks saved on enter);
-an entry with `"role": "moderator"` becomes zeus beside the chat pane. Agents get one row of equal panes.
+an entry with `"role": "moderator"` becomes zeus, the last agent pane.
 The room topic tells them to wait for the human's instructions.
 
 
@@ -186,7 +186,7 @@ Pieces:
   already per folder (`.llmchat/`), so each project keeps its own rooms.
 - Picker: stdlib only. Windows Python has no curses, so a small `msvcrt` + ANSI loop (arrows, space, enter).
   Choices come from a small config file (runtime, model, effort per entry); the last selection is remembered.
-- N panes (built): `window_cmd` lays agents out in rows of at most 5, chat and moderator below. Panes are
+- N panes (built): `window_cmd` puts the chat on the left half and the agents, moderator last, on the right half in columns of at most 3. Panes are
   reached by tree order only (`move-focus first` / `nextInOrder`): `move-focus up/left` needs positions wt has not
   laid out yet inside one command, pane ids restart at 0 only in a new window (a new tab continues them), and
   `previousInOrder` does nothing there.
