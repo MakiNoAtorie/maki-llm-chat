@@ -345,6 +345,24 @@ def test_improve_closed():
     assert "SELF-IMPROVEMENT MODE" in run("read", "--room", "done", who="odin")[1]
 
 
+def test_reopen():
+    run("init", "again", "--id", "again")
+    run("join", "--room", "again", "--role", "moderator", who="zeus")
+    assert "already open" in run("open", "--room", "again", who="human")[1]
+    assert run("close", "--room", "again", who="zeus")[0] == 0
+    assert "only the human" in run("open", "--room", "again", who="zeus")[1]
+    rc, out = run("send", stdin="/open", who="human", CHAT_ROOM="again")
+    assert rc == 0 and "is closed" not in out, out
+    assert "Room reopened" in run("read", "--room", "again", who="zeus")[1]
+    assert "closed" not in run("status", "--room", "again", who="zeus")[1].splitlines()[0]
+    import chat
+    f = Path(tempfile.mkdtemp()) / "x.pid"
+    f.write_text(str(os.getpid()))
+    assert chat.running(f) == os.getpid()
+    os.utime(f, (0, 0))  # written before this process started: the number was reused
+    assert chat.running(f) is None
+
+
 def test_read_max():
     run("init", "rmax", "--id", "rmax")
     run("join", "--room", "rmax", who="me")
@@ -564,6 +582,7 @@ def rest_a():
     test_swarm()
     test_fold_claims()
     test_improve_closed()
+    test_reopen()
     test_at_human()
     test_planner()
     test_friction()

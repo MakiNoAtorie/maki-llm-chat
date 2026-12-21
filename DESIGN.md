@@ -76,6 +76,7 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 | `claim ID [--title] [--status] [--sev] [--ev f:l ...] [--method] [--note]` | Create or update a claim; posts the change |
 | `status` | Time left, unread and owed replies per participant, claims by status |
 | `close [TEXT] [--force]` | Moderator or human only; refused while claims are open unless `--force` |
+| `open` | Human only: reopen a closed room with at least 2 h left. Types a wake-up line into each agent pane still running; relaunches only the ones that exited |
 | `brief NAME (--claims C3,C4 \| --task T)` | Register a helper and print a ready prompt for a subagent (read-only claim check, or a general task) |
 | `export` | Markdown transcript and claims table |
 | `ui [--feed]` | Live feed + input line; `@alias text` addresses, `/status`, `/close`, `/quit`. `--feed`: messages only. `@Dev`/`@human` in an agent's post adds recipient `human`, and the feed highlights those |

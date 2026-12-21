@@ -82,6 +82,7 @@ Messages with `@Dev` stand out in yellow: agents use it only when they need your
 | `/status` | Time left, unread messages, open claims |
 | `/improve` | Self-improvement mode (see below) |
 | `/close` | Ends the room |
+| `/open` | Opens a closed room again; the agents keep their context. From a terminal in the project folder: `python chat.py open --room ID` |
 
 ## Who is who
 

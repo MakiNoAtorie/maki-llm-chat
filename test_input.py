@@ -163,6 +163,10 @@ def main(part):
             res["tall: the top is on screen"] = (shows(["> " + huge[:37]] + ["  " + huge[i:i + 37] for i in range(37, 444, 37)]),
                                                  ["> " + huge[:37]] + ["  " + huge[i:i + 37] for i in range(37, 444, 37)])
         if part == "short":
+            n = len(posts())
+            subprocess.run([sys.executable, editbox.__file__, str(p.pid), "wake up"], creationflags=subprocess.CREATE_NO_WINDOW)
+            time.sleep(1)
+            res["type_into types and sends"] = (posts()[n:], ["wake up"])
             box = lambda: int(subprocess.run(["powershell", "-NoProfile", "-Command",
                 f"$a = Get-CimInstance Win32_Process -Filter \"Name like 'python%'\"; $b = ($a | ? ParentProcessId -eq {p.pid}).ProcessId; "
                 "($a | ? ParentProcessId -eq $b).ProcessId"],

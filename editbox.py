@@ -151,6 +151,23 @@ def clipboard(text=None):
         u.CloseClipboard()
 
 
+def type_into(pid, text):
+    """Type TEXT and Enter into the console of the pane shell PID. False if the program it ran has exited.
+    Run it in a process of its own: it leaves its console."""
+    k = ctypes.WinDLL("kernel32")
+    k.CreateFileW.restype = w.HANDLE
+    k.FreeConsole()
+    if not k.AttachConsole(pid) or k.GetConsoleProcessList((w.DWORD * 8)(), 8) < 3: return False  # the shell and this process
+    h = k.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None)
+    raw = text.encode("utf-16-le")
+    keys = [(0, chr(int.from_bytes(raw[i:i + 2], "little"))) for i in range(0, len(raw), 2)]
+    for vk, ch in keys + [(13, "\r")]:
+        if vk: time.sleep(1)  # an Enter right behind the text counts as pasted
+        for down in (1, 0):
+            if not k.WriteConsoleInputW(w.HANDLE(h), ctypes.byref(KeyEvent(1, down, 1, vk, 0, ch, 0)), 1, ctypes.byref(w.DWORD())): return False
+    return True
+
+
 class Box(Editor):
     def __init__(self, file=None):
         super().__init__()
@@ -253,3 +270,6 @@ class Box(Editor):
                 elif ctrl and ev.vk in (65, 89, 90): self.key(chr(ev.vk).lower())
                 elif ch == "\t": self.insert(ch)
             if not self.pending(): self.draw()
+
+
+if __name__ == "__main__": sys.exit(not type_into(int(sys.argv[1]), sys.argv[2]))

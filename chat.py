@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """llm-chatbox: a local message bus for CLI agents. See DESIGN.md."""
-import argparse, json, os, re, shutil, signal, sqlite3, subprocess, sys, tempfile, textwrap, threading, time, uuid
+import argparse, ctypes, json, os, re, shutil, signal, sqlite3, subprocess, sys, tempfile, textwrap, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -507,6 +507,56 @@ def wake(c, rid, aliases):
     print(f"relaunched {', '.join(live)} in a new tab")
 
 
+def reopen(c, rid, alias):
+    """Open a closed room again, with at least 2 hours left."""
+    role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
+    if role != "human": die("only the human can reopen a room")
+    r = c.execute("select * from room where id=?", (rid,)).fetchone()
+    if r["status"] == "open" and not deadline_passed(r): die(f"room {rid} is already open")
+    end = r["deadline"] and max(datetime.fromisoformat(r["deadline"]), now() + timedelta(hours=2))
+    c.execute("update room set status='open', deadline=? where id=?", (end and iso(end), rid))
+    post(c, rid, alias, "Room reopened: the work is not done. Keep your context and wait for my next message. Do not close the room until I ask.")
+
+
+def running(pid_file):
+    """The pid in the file if that process still runs. One started after the file was written only reuses the number."""
+    if not pid_file.exists(): return None
+    pid, k, t = int(pid_file.read_text(encoding="utf-8-sig")), ctypes.WinDLL("kernel32"), (ctypes.c_ulonglong * 4)()
+    k.OpenProcess.restype = ctypes.c_void_p
+    h = ctypes.c_void_p(k.OpenProcess(0x1000, False, pid))
+    if not h: return None
+    ok = k.GetProcessTimes(h, *(ctypes.byref(t, 8 * i) for i in range(4)))
+    k.CloseHandle(h)
+    return pid if ok and not t[1] and t[0] / 1e7 - 11644473600 <= pid_file.stat().st_mtime + 1 else None
+
+
+def rouse(c, rid):
+    """Wake the agents of a reopened room in the panes they still have; only the ones that exited are relaunched."""
+    db = db_path().resolve()
+    agents = [r["alias"] for r in c.execute("select alias from participant where room=? and role in ('lead', 'moderator')", (rid,))]
+    typing = {}
+    for x in agents:
+        if pid := running(db.parent / f"{rid}-{x}.pid"):
+            text = f"The room was reopened. Run: {CMD} read --as {x} --room {rid}, then keep waiting for messages as before."
+            typing[x] = subprocess.Popen([sys.executable, str(HERE.with_name("editbox.py")), str(pid), text],
+                                         creationflags=subprocess.CREATE_NO_WINDOW)
+        else: (db.parent / f"{rid}-{x}.pid").unlink(missing_ok=True)  # kill must not hit a reused pid
+    woken = [x for x, p in typing.items() if p.wait() == 0]
+    gone = [x for x in agents if x not in woken and (db.parent / f"{rid}-{x}.json").exists()]
+    if woken: print(f"woke {', '.join(woken)} in place")
+    if not woken: return wake(c, rid, gone)
+    for x in gone: print(relaunch(db, rid, x))
+    start_helpers(db, rid)
+
+
+def cmd_open(c, a):
+    rid, alias = get_room(c, a)["id"], name(a.as_ or os.environ.get("CHAT_AS") or "human")
+    with tx(c):
+        reopen(c, rid, alias)
+    print(f"room {rid} is open again")
+    rouse(c, rid)
+
+
 def cmd_improve(c, a):
     rid, alias = get_room(c, a)["id"], me(a)
     with tx(c):
@@ -590,6 +640,10 @@ def say(c, rid, alias, line):
             with tx(c):
                 woken = improve(c, rid, alias)
             wake(c, rid, woken)  # after the commit: relaunched agents must find the room open
+        elif line == "/open":
+            with tx(c):
+                reopen(c, rid, alias)
+            rouse(c, rid)
         elif line:
             to = re.match(r"@([\w,-]+)\s+(.+)", line, re.S)
             with tx(c):
@@ -634,7 +688,7 @@ def cmd_input(c, a):
             subprocess.run([sys.executable, str(HERE), "input"], env=dict(os.environ, CHAT_INPUT_CHILD="1"))
             time.sleep(1)
     box = editbox.Box(db_path().parent / f"{get_room(c, a, any_open=True)['id']}-input.draft")
-    print("\x1b[90m" + wrap("'@name text' addresses someone. /img [text] posts the copied image. /status /close /improve. "
+    print("\x1b[90m" + wrap("'@name text' addresses someone. /img [text] posts the copied image. /status /close /open /improve. "
                             "Ctrl+Up/Down: earlier messages. Shift+Enter: new line") + "\x1b[0m")
     while True:
         line = box.read()
@@ -703,7 +757,7 @@ def cmd_ui(c, a):
                 sys.stdout.flush()
 
     threading.Thread(target=feed, daemon=True).start()
-    print(f"room {rid}: type to post as {alias}. '@name text' addresses someone. /status /close /improve /quit")
+    print(f"room {rid}: type to post as {alias}. '@name text' addresses someone. /status /close /open /improve /quit")
     while True:
         try:
             if not say(c, rid, alias, getline()): return
@@ -1030,8 +1084,9 @@ def background(db, rid, alias, *args):
 def start_helpers(db, rid):
     """Every launched room gets the watchdog timer, and the Discord bridge once llm-chat --discord saved settings."""
     import discord_bridge
-    background(db, rid, "watchdog", "watch")
-    if discord_bridge.configured(): background(db, rid, "discord", "discord")
+    alive = lambda x: running(db.parent / f"{rid}-{x}.pid")
+    if not alive("watchdog"): background(db, rid, "watchdog", "watch")
+    if discord_bridge.configured() and not alive("discord"): background(db, rid, "discord", "discord")
 
 
 QUIET = {"lead": "Room quiet for {m} min. Post your status or next step; if the work is done, post the summary --to human and ask them to close.",
@@ -1125,13 +1180,14 @@ def main(argv=None):
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
     add("status").add_argument("--blocking", action="store_true", help="show only claims that prevent closing")
     p = add("close"); p.add_argument("text", nargs="?"); p.add_argument("--force", action="store_true")
+    add("open", help="human: reopen a closed room; agents still running keep their context, the others are resumed")
     add("improve", help="start self-improvement mode; reopens a closed room and relaunches its agents",
         description="Moderator or human: post the self-improvement plan; a closed room is reopened for 2 hours and its agents relaunched.")
     p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
     add("export")
     p = add("ui"); p.add_argument("--feed", action="store_true", help="messages only; the input pane types")
     add("input", help="the window's input box: edit and post messages as the human")
-    add("send", help="post one line from stdin as the human: '@name text', /status, /close, /improve")
+    add("send", help="post one line from stdin as the human: '@name text', /status, /close, /open, /improve")
     add("guard")
     add("substop", help="Claude SubagentStop hook: posts a subagent's final answer to the room")
     add("statusline", help="Claude status line: the pane's name in its model colour")
