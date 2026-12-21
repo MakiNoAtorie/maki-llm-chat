@@ -326,7 +326,7 @@ def test_friction():
     ping = chat.watch_tick(c, "fr", 300)
     assert ping is None  # just pinged
     c.execute("update message set ts=? where room='fr'", (chat.iso(chat.now() - chat.timedelta(minutes=6)),))
-    beats = [chat.waiting_file("fr", x) for x in ("odin", "hera", "zeus", "newbie")]
+    beats = [chat.waiting_file("fr", x) for (x,) in c.execute("select alias from participant where room='fr' and role in ('lead', 'moderator')")]
     for b in beats: b.touch()
     assert chat.watch_tick(c, "fr", 300) is None  # everyone is in a live wait: no 'a pane may have died'
     for b in beats: b.unlink()
