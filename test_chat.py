@@ -269,6 +269,7 @@ def main():
     test_planner()
     test_final_warning()
     test_friction()
+    test_close_after_plan()
     print("ok")
 
 
@@ -332,6 +333,19 @@ def test_friction():
     for b in beats: b.unlink()
     assert chat.watch_tick(c, "fr", 300)  # nobody waiting: the human is told
     assert run("close", "--room", "fr", "--force", who="zeus")[0] == 0
+
+
+def test_close_after_plan():
+    # a moderator that already read the human's new plan still cannot close before a lead answers it
+    run("init", "cp", "--id", "cp")
+    run("join", "--room", "cp", who="odin"); run("join", "--room", "cp", "--role", "moderator", who="zeus")
+    run("post", "--room", "cp", "--kind", "plan", "new task", who="human")
+    run("read", "--room", "cp", who="zeus")
+    rc, out = run("close", "--room", "cp", who="zeus")
+    assert rc == 1 and "no lead has answered" in out, out
+    run("post", "--room", "cp", "ack", who="odin")
+    run("read", "--room", "cp", who="zeus")
+    assert run("close", "--room", "cp", who="zeus")[0] == 0
 
 
 def test_improve_closed():

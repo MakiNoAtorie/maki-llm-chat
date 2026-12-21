@@ -448,6 +448,11 @@ def close(c, rid, alias, text, force):
     if role == "moderator" and not force:  # a reopened room was closed again before its moderator read why
         if new := [m["id"] for m in unread(c, rid, alias) if m["author"] == "human"]:
             die(f"the human posted #{new[-1]} and you have not read it: run read first")
+        last = c.execute("select id, kind from message where room=? and author='human' order by id desc limit 1", (rid,)).fetchone()
+        if last and last["kind"] == "plan" and not c.execute(
+                "select 1 from message m join participant p on p.room=m.room and p.alias=m.author"
+                " where m.room=? and m.id>? and p.role='lead'", (rid, last["id"])).fetchone():
+            die(f"no lead has answered the human's plan #{last['id']}: it replaces any earlier request to close")
     left = [x["id"] for x in c.execute(f"select id from claim where room=? and status in {OPEN}", (rid,))]
     if left and not force: die(f"claims still open or disputed: {', '.join(left)}. Settle them or use --force.")
     post(c, rid, alias, text or "room closed", "close")
@@ -497,7 +502,7 @@ def cmd_improve(c, a):
     rid, alias = get_room(c, a)["id"], me(a)
     with tx(c):
         woken = improve(c, rid, alias)
-    print("self-improvement mode posted")
+    print(f"self-improvement mode posted in {rid}" + (": room reopened for 2 hours" if woken else ""))
     wake(c, rid, woken)
 
 
@@ -769,7 +774,7 @@ def q(s): return "'" + str(s).replace("'", "''") + "'"  # PowerShell single-quot
 
 
 def launch_line(runtime, alias, settings, model=None, effort=None, ask=False, role="lead", session=None, resume=False):
-    prompt = q(f"Your pane was restarted. Run: {CMD} read --as {alias}, then continue where you left off." if resume else
+    prompt = q(f"Your pane was restarted. Run: {CMD} read --as {alias}, then follow the newest messages: a new plan from the human replaces your earlier task, including a pending close." if resume else
                f"Your chat alias is {alias}. Run: {CMD} join --as {alias} --role {role} and follow what it prints.")
     if runtime == "claude":
         return ("claude" + ("" if ask else " --dangerously-skip-permissions") + f" --settings {q(settings)}"
@@ -1090,7 +1095,7 @@ def main(argv=None):
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
     add("status").add_argument("--blocking", action="store_true", help="show only claims that prevent closing")
     p = add("close"); p.add_argument("text", nargs="?"); p.add_argument("--force", action="store_true")
-    add("improve")
+    add("improve", help="start self-improvement mode; reopens a closed room and relaunches its agents")
     p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
     add("export")
     p = add("ui"); p.add_argument("--feed", action="store_true", help="messages only; the input pane types")
