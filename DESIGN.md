@@ -245,9 +245,10 @@ Found by the human: a lead's own subagents (Claude Agent tool, Codex sub-agents)
 orchestrators the room heard nothing from them. Two fixes. The rules tell a lead to run `brief NAME --task T` and put
 its output at the top of each subagent's prompt: the subagent then posts as NAME (start, blockers, result).
 For Claude, a `SubagentStop` hook (`chat substop`, in `.llmchat/claude-settings.json`) also posts every subagent's final
-answer, as the NAME from its brief or as `LEAD-sub`, with no `--to` (a ping would trap the lead's Stop guard).
+answer, as the NAME from its brief, with no `--to` (a ping would trap the lead's Stop guard).
 It skips the post if that subagent posted in the last 90 s, so a briefed one is not echoed. Codex and opencode have no
-such hook: there only the brief works.
+such hook: there only the brief works. A subagent without a brief posts nothing: Claude Code's own side agents
+(prompt suggestions) also fire `SubagentStop`, and their text once posted as a fake `plan approved`.
 
 ## Moderator (built)
 

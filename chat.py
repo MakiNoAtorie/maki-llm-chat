@@ -199,7 +199,7 @@ def rules(r, alias, role, others, planner=None):
 {dl} Others: {', '.join(others) or 'nobody yet'}.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
-- read [--max N | --all | --id N]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads one). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]
+- read [--max N | --all | --id N]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads one). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]; without "text" it reads stdin (use that for multiline text: PowerShell 5.1 splits quoted args)
 - claim [ID] --title "..." (max {TITLE_MAX} chars; detail in --note) --sev high --ev path:line --method read|ran. ID is optional:
   you get a fresh one, printed. Statuses: {', '.join(STATUSES)}. agreed needs --method ran (a test or command ran); the agent who opened the finding agrees it.
   Open or disputed claims keep the room open.{plan}
@@ -679,7 +679,8 @@ def cmd_substop(c, a):
     try: head = Path(ev["agent_transcript_path"]).read_text(encoding="utf-8", errors="replace")[:20000]
     except (KeyError, TypeError, OSError): head = ""
     m = re.search(r'You are \\?"([A-Za-z0-9][\w-]{0,39})\\?", a (?:subagent|read-only helper) of', head)  # set by brief
-    sub = m[1] if m else f"{alias}-sub"[:40]
+    if not m: return  # unbriefed side agents (e.g. prompt suggestions) posted fake approvals as LEAD-sub
+    sub = m[1]
     last = c.execute("select ts from message where room=? and author=? order by id desc limit 1", (rid, sub)).fetchone()
     if last and now() - datetime.fromisoformat(last[0]) < timedelta(seconds=90): return
     with tx(c):
@@ -1045,7 +1046,8 @@ def main(argv=None):
     p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0); p.add_argument("--id", type=int)
     p = add("wait"); p.add_argument("--timeout", type=int, default=540); p.add_argument("--mine", action="store_true")
     p = add("claim"); p.add_argument("id", nargs="?", default="new"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
-    p.add_argument("--sev", choices=["low", "medium", "high", "critical"]); p.add_argument("--ev", nargs="+")
+    sevs = ["low", "medium", "high", "critical"]
+    p.add_argument("--sev", choices=sevs, type=lambda s: next((v for v in sevs if s and v.startswith(s.lower())), s)); p.add_argument("--ev", nargs="+")
     p.add_argument("--method", choices=["read", "ran"]); p.add_argument("--note"); p.add_argument("--wait", action="store_true")
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
     add("status").add_argument("--blocking", action="store_true", help="show only claims that prevent closing")

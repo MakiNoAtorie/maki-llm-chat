@@ -138,7 +138,7 @@ def main():
     assert '"block"' in run("guard", who="hera", stdin="{}")[1]  # strikes reset after allowing
 
     # claims gate closing
-    run("claim", "C1", "--title", "culling inverted", "--sev", "high", "--ev", "a.cpp:10", "--method", "read", who="odin")
+    run("claim", "C1", "--title", "culling inverted", "--sev", "hi", "--ev", "a.cpp:10", "--method", "read", who="odin")
     assert "culling inverted" in run("status", "--blocking")[1]
     rc, out = run("claim", "C1", "--title", "other finding", who="hera")  # taken id: fresh id, not an error
     assert rc == 0 and out.startswith("C2 #"), out
@@ -198,7 +198,7 @@ def main():
     stop("parser fixed in p.py:3", tr)
     stop("unbriefed answer", tr.parent / "missing.jsonl")
     out = run("read", "--all", "--room", room, who="hera")[1]
-    assert "sif\nparser fixed in p.py:3" in out and "odin-sub\nunbriefed answer" in out, out
+    assert "sif\nparser fixed in p.py:3" in out and "unbriefed answer" not in out, out  # unbriefed side agents stay out
     run("post", "done, see p.py", who="sif", CHAT_ROOM=room)
     stop("done, see p.py", tr)
     assert run("read", "--all", "--room", room, who="hera")[1].count("done, see p.py") == 1  # it posted itself: no echo
