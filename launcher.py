@@ -10,11 +10,11 @@ NAMES = {"claude": "odin thor freya loki tyr frigg baldur heimdall njord skadi i
          "codex": "hera athena apollo ares artemis hermes hestia demeter hades poseidon dionysus".split(),  # Greek
          "opencode": "kitsune tengu kappa tanuki oni raijin fujin baku ryujin nue kodama".split()}  # Japanese folklore
 DEFAULTS = [
-    {"label": "Codex gpt-6.2-sol", "runtime": "codex", "model": "gpt-6.2-sol", "effort": "high"},
     {"label": "Claude Opus", "runtime": "claude", "model": "opus", "effort": "medium", "n": 1},
     {"label": "Claude Sonnet", "runtime": "claude", "model": "sonnet", "effort": "high"},
     {"label": "opencode DeepSeek V4.1 Flash", "runtime": "opencode", "model": "deepseek/deepseek-flash", "effort": "max", "n": 1},
     {"label": "Codex gpt-6.3-astra", "runtime": "codex", "model": "gpt-6.3-astra", "effort": "medium"},
+    {"label": "Codex gpt-6.2-sol", "runtime": "codex", "model": "gpt-6.2-sol", "effort": "high"},
     {"label": "Moderator: Codex gpt-6-luna", "runtime": "codex", "model": "gpt-6-luna", "effort": "high", "role": "moderator"},
     {"label": "Moderator: Claude Haiku", "runtime": "claude", "model": "haiku", "effort": "high", "role": "moderator", "n": 1},
 ]
