@@ -497,7 +497,7 @@ Improve llm-chat itself ({root}), based on what slowed you down in this room.
 def wake(c, rid, aliases):
     """Relaunch the agents of a reopened room in a new tab of its window, laid out like a fresh launch."""
     db = db_path().resolve()
-    live = [x for x in aliases if (db.parent / f"{rid}-{x}.json").exists()]
+    live = [x for x in aliases if options(db, rid, x) is not None]
     if not live: return
     roles = dict(c.execute("select alias, role from participant where room=?", (rid,)).fetchall())
     for x in live: kill(db, rid, x)
@@ -544,7 +544,7 @@ def rouse(c, rid):
                                          creationflags=subprocess.CREATE_NO_WINDOW)
         else: (db.parent / f"{rid}-{x}.pid").unlink(missing_ok=True)  # kill must not hit a reused pid
     woken = [x for x, p in typing.items() if p.wait() == 0]
-    gone = [x for x in agents if x not in woken and (db.parent / f"{rid}-{x}.json").exists()]
+    gone = [x for x in agents if x not in woken and options(db, rid, x) is not None]
     if woken: print(f"woke {', '.join(woken)} in place")
     if not woken: return wake(c, rid, gone)
     for x in gone: print(relaunch(db, rid, x))
@@ -980,10 +980,24 @@ def agent_pane(db, rid, alias, runtime, model=None, effort=None, ask=False, role
     return pane(db, rid, alias, launch_line(settings=claude_settings(db), alias=alias, **o), runtime, model)
 
 
+def options(db, rid, alias):
+    """Saved launch options; None for an agent that never had a pane or was removed with kill or --replace."""
+    f = db.parent / f"{rid}-{alias}.json"
+    o = json.loads(f.read_text()) if f.exists() else None
+    return None if o is None or o.get("retired") else o
+
+
+def retire(db, rid, alias, off=True):
+    """A removed agent stays away when the room reopens; an explicit restart brings it back."""
+    f = db.parent / f"{rid}-{alias}.json"
+    if f.exists(): f.write_text(json.dumps(dict(json.loads(f.read_text()), retired=off)))
+
+
 def resume_pane(db, rid, alias):
     f = db.parent / f"{rid}-{alias}.json"
     if not f.exists(): die(f"no launch options recorded for {alias}: use spawn")
     o = json.loads(f.read_text())
+    o.pop("retired", None)
     line = launch_line(settings=claude_settings(db), alias=alias, resume=o["runtime"] == "claude", **o)
     return pane(db, rid, alias, line, o["runtime"], o.get("model"))
 
@@ -993,6 +1007,7 @@ def relaunch(db, rid, alias, dry_run=False):
     cmd = ["wt", "-w", rid, "split-pane", *resume_pane(db, rid, alias)]
     if dry_run: return subprocess.list2cmdline(cmd)
     msg = kill(db, rid, alias) + f"; restarted {alias}"
+    retire(db, rid, alias, False)
     subprocess.Popen(cmd)
     return msg
 
@@ -1026,7 +1041,9 @@ def kill(db, rid, alias):
 
 def cmd_kill(c, a):
     r, by = get_room(c, a), me(a)
-    msg = kill(db_path().resolve(), r["id"], name(a.name))
+    db = db_path().resolve()
+    retire(db, r["id"], name(a.name))
+    msg = kill(db, r["id"], a.name)
     with tx(c):
         post(c, r["id"], by, msg)
     print(msg)
@@ -1049,6 +1066,7 @@ def cmd_spawn(c, a):
     if r["status"] == "closed": die(f"room {rid} is closed")
     cmd = ["wt", "-w", rid, "split-pane", *agent_pane(db, rid, alias, a.runtime, a.model, a.effort, a.ask, a.role)]
     if a.dry_run: return print(subprocess.list2cmdline(cmd))
+    if a.replace and a.replace != alias: retire(db, rid, name(a.replace))
     msg = (kill(db, rid, name(a.replace)) + "; " if a.replace else "") + f"spawned {alias} ({a.runtime}{' ' + a.model if a.model else ''})"
     with tx(c):
         ensure(c, rid, alias, a.role, a.runtime)

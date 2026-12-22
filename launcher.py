@@ -42,7 +42,7 @@ def past_sessions(folder=".", limit=8):
         try:
             for r in c.execute("select room, max(ts) last from message group by room order by last desc").fetchall():
                 who = [p["alias"] for p in c.execute("select alias from participant where room=? and role in ('lead', 'moderator')", (r["room"],))]
-                if not any((db.parent / f"{r['room']}-{x}.json").exists() for x in who): continue  # nothing to relaunch
+                if not any(chat.options(db, r["room"], x) is not None for x in who): continue  # nothing to relaunch
                 said = c.execute("select body from message where room=? and author='human' and body not like 'Room reopened:%'"
                                  " and kind!='close' order by id desc limit 1", (r["room"],)).fetchone()
                 found.append(dict(room=r["room"], db=db, last=r["last"], said=" ".join(said["body"].split()) if said else ""))
