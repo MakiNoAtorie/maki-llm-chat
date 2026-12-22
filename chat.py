@@ -121,12 +121,13 @@ def recipient(c, rid, t):
     """The alias as it is spelled in the room; whoever has the human role is addressed as human."""
     if t.lower() in (HUMAN_NAMES.lower(), "human"): return "human"
     p = c.execute("select alias, role from participant where room=? and lower(alias)=lower(?) order by alias=? desc", (rid, t, t)).fetchone()
+    if not p and t.lower() in ("all", "everyone"): return "@all"  # no alias can hold an @
     return t if not p else "human" if p["role"] == "human" else p["alias"]
 
 
 def unknown(c, rid, to):
     here = [p["alias"] for p in c.execute("select alias from participant where room=?", (rid,))]
-    lost = [t for t in (to or "").split(",") if t and recipient(c, rid, t) not in (*here, "human")]
+    lost = [t for t in (to or "").split(",") if t and recipient(c, rid, t) not in (*here, "human", "@all")]
     return f"warning: nobody here is called {', '.join(lost)}, so this wakes nobody by that name. Here: {', '.join(here)}" if lost else ""
 
 
@@ -142,6 +143,7 @@ def post(c, rid, author, body, kind="note", to=None, re_=None, claim=None):
 
 
 BRIEF = 120
+TO_ALL = re.compile(r"(?<![\w@])(?:@(?:all|everyone)\b|everyone:)", re.I)
 
 
 def fmt(m, brief=False):
@@ -151,7 +153,7 @@ def fmt(m, brief=False):
     if m["kind"] != "note": head += f" [{m['kind']}]"
     if m["re"]: head += f" re #{m['re']}"
     body = m["body"]
-    if brief and len(body) > BRIEF:  # --mine: messages not addressed to you are headlines only
+    if brief and m["kind"] != "split" and len(body) > BRIEF + 100:  # a small cut costs more in read --id than it saves; --mine: messages not addressed to you are headlines only
         body = f"{body[:BRIEF]}... [+{len(body) - BRIEF} chars: read --id {m['id']}]"
     return f"{head}\n{body}\n"
 
@@ -190,6 +192,8 @@ def create_room(c, topic, deadline=None, rid=None):
 
 MOD_RULES = """
 MODERATOR duties. You write no code and edit no files.
+- Never repeat or rephrase a human message: everyone already has it and it woke them. After one, stay silent unless you
+  add something: an owner, a gap, a conflict.
 - Track every goal in the human's brief; name any goal with no claim yet.
 - A claim is agreed once a test ran: a finding by the agent who opened it, a lead's own work by the OTHER lead. Challenge the rest.
 - [final] --to human only for an open decision or the end summary: one post, numbered, with your recommendation. You post the
@@ -203,7 +207,7 @@ MODERATOR duties. You write no code and edit no files.
   from the brief --to a lead, or ask for the final summary and close.
 - 10 min before the deadline, ask for the final summary to human. Close once every claim is settled and it is posted.
 - Keep posts under 80 words.
-- Never repeat or rephrase a human message: everyone already has it. Post only what you add: an owner, a gap, a conflict."""
+- A bare name in your --to post wakes nobody outside the --to list: use --to A,B for everyone who must act."""
 
 
 def rules(r, alias, role, others, planner=None):
@@ -223,9 +227,12 @@ They skim the room. @{HUMAN_NAMES} in a post (or --to human) highlights it for t
   - the summary of what was done, once, when the work is finished: one post for the team, not one per agent
     (the moderator writes it; without a moderator, the lead who planned).
   Never for acks, plans, progress, claims or talk between agents: there write {HUMAN_NAMES} without the @.
+- Before you tell the human that work is ready to try: every review is in and no job of any agent still runs.
+- A decision the human gives only in your own window is not visible to the others: ask them to post it in the room.
+  A relayed approval is not an approval.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
-- read [--max N | --all | --id N]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads one). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]; without "text" it reads stdin (use that for multiline text: PowerShell 5.1 splits quoted args)
+- read [--max N | --all | --id N [N ...]]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads those). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]; without "text" it reads stdin (use that for multiline text: PowerShell 5.1 splits quoted args)
 - claim [ID] --title "..." (max {TITLE_MAX} chars; detail in --note) --sev high --ev path:line --method read|ran. ID is optional:
   you get a fresh one, printed. Statuses: {', '.join(STATUSES)}. agreed needs --method ran (a test or command ran); the agent who opened the finding agrees it; a claim about your own work is agreed by the other lead.
   Open or disputed claims keep the room open.{plan}
@@ -233,8 +240,8 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   done. status lists held files: never edit a file someone else holds.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
-  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you'/'you:' mentions, a [plan],
-  human or a moderator. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
+  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you', 'you:', '@all', any human post and, in posts
+  without --to, your name, a [plan] or a moderator. So use --to for one agent and @all or --to all when everyone must act. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
 - Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.
 - Spare time: challenge agreed claims.
@@ -279,7 +286,7 @@ def long_post(body):
 
 def cmd_post(c, a):
     r, alias = get_room(c, a), me(a)
-    body = (a.text if a.text is not None else sys.stdin.read()).strip()
+    body = (a.text if a.text not in (None, "-") else sys.stdin.read()).strip()
     if not body: die("empty message")
     with tx(c):
         role = (c.execute("select role from participant where room=? and alias=?", (r["id"], alias)).fetchone() or {"role": None})["role"]
@@ -306,9 +313,11 @@ def cmd_post(c, a):
 def cmd_read(c, a):
     r, alias = get_room(c, a), me(a)
     ensure(c, r["id"], alias)
-    if a.id:  # re-read one message; the cursor stays where it is
-        m = c.execute("select * from message where room=? and id=?", (r["id"], a.id)).fetchone()
-        return print(fmt(m)) if m else die(f"no message #{a.id}")
+    if a.id:  # re-read messages; the cursor stays where it is
+        for i in a.id:
+            m = c.execute("select * from message where room=? and id=?", (r["id"], i)).fetchone()
+            print(fmt(m)) if m else die(f"no message #{i}")
+        return
     if a.all:
         msgs = c.execute("select * from message where room=? order by id", (r["id"],)).fetchall()
         return deliver(c, r["id"], alias, msgs)
@@ -327,14 +336,20 @@ def cmd_wait(c, a):
 
 
 def bosses(c, rid):
-    """Aliases whose every post wakes everyone; the human may use another alias than 'human'."""
-    return {p[0] for p in c.execute("select alias from participant where room=? and role in ('moderator', 'human')", (rid,))}
+    """Alias -> role of the moderators and humans; the human may use another alias than 'human'."""
+    return {p[0]: p[1] for p in c.execute("select alias, role from participant where room=? and role in ('moderator', 'human')", (rid,))}
 
 
-def pings(alias, m, mods=()):
-    """Does this message address alias? --to list, from human or a moderator, or '@alias'/'alias:' mention in the body."""
-    if m["author"] == "human" or m["author"] in mods or m["kind"] == "plan" or alias in (m["recipients"] or "").split(","): return True
-    return bool(re.search(rf"(?<![\w@])(?:@)?{re.escape(alias)}(?![\w-])", m["body"], re.I))
+def pings(alias, m, mods={}):
+    """Does this message address alias? Human posts and '@all'/'everyone:' always do. With --to: that list, '@alias' and
+    'alias:'. Without: moderator posts, plans and any mention of the name (needing '@' once left a whole room asleep)."""
+    body, to = m["body"], (m["recipients"] or "").split(",")
+    if m["author"] == "human" or mods.get(m["author"]) == "human" or alias in to or "@all" in to or TO_ALL.search(body): return True
+    # post() adds human to the list on an @Dev mention: such a post is still a broadcast
+    broadcast = to == [""] or (to == ["human"] and AT_HUMAN.search(body))
+    if broadcast and (m["author"] in mods or m["kind"] == "plan"): return True
+    n = re.escape(alias)
+    return bool(re.search(rf"(?<![\w@])@?{n}(?![\w-])" if broadcast else rf"(?<![\w@])(?:@{n}(?![\w-])|{n}:)", body, re.I))
 
 
 def waiting_file(rid, alias): return db_path().parent / f"{rid}-{alias}.waiting"
@@ -357,7 +372,8 @@ def _wait(c, rid, alias, timeout, mine, beat):
         except OSError: pass  # another wait of this alias is deleting it
         r = c.execute("select * from room where id=?", (rid,)).fetchone()
         msgs = unread(c, rid, alias)
-        if mine and not any(pings(alias, m, mods) for m in msgs):
+        over = r["status"] == "closed" or deadline_passed(r)  # the last batch is printed whoever it addresses
+        if mine and not over and not any(pings(alias, m, mods) for m in msgs):
             msgs = []  # --mine filters the wake, not the delivery: on a ping, deliver everything unread
         if msgs:  # idle polls stay read-only
             with tx(c):  # read again under the lock: a second wait of this alias must not print them too
@@ -1276,7 +1292,7 @@ def main(argv=None):
     p = add("post"); p.add_argument("text", nargs="?"); p.add_argument("--to"); p.add_argument("--re", type=int)
     p.add_argument("--kind", choices=KINDS, default="note"); p.add_argument("--wait", action="store_true")
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
-    p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0); p.add_argument("--id", type=int)
+    p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0); p.add_argument("--id", type=int, nargs="+")
     p = add("wait"); p.add_argument("--timeout", type=int, default=540); p.add_argument("--mine", action="store_true")
     p = add("claim"); p.add_argument("id", nargs="?", default="new"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
     sevs = ["low", "medium", "high", "critical"]

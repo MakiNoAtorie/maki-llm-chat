@@ -383,6 +383,108 @@ def test_read_max():
     assert "y" * 300 in out, out
 
 
+def room_of(name):
+    run("init", name, "--id", name)
+    run("join", "--room", name, who="me")
+    say = lambda body, *a, who="x": run("post", body, "--room", name, *a, who=who)[1].strip()
+    wake = lambda: run("wait", "--mine", "--timeout", "1", "--room", name, who="me")
+    return say, wake
+
+
+def test_mod_to_other():  # C5
+    say, wake = room_of("c5")
+    run("join", "--role", "moderator", "--room", "c5", who="mo")
+    run("join", "--room", "c5", who="x")
+    say("for x", "--to", "x", who="mo")
+    say("end summary", "--to", "human", who="mo")
+    assert wake()[0] == 2, "a moderator post --to someone else must not wake"
+    say("@Dev: is this ok?", who="mo")
+    assert wake()[0] == 0, "a broadcast that mentions the human still wakes everyone"
+    say("for me", "--to", "me", who="mo")
+    assert wake()[0] == 0
+    say("for all", who="mo")
+    assert wake()[0] == 0
+
+
+def test_broadcast_to_all():  # C9
+    say, wake = room_of("c9")
+    for body in ("STOP, everyone: stop all jobs", "@all stop"):
+        say(body)
+        assert wake()[0] == 0, body
+
+
+def test_split_not_cut():  # C4
+    say, wake = room_of("c4")
+    long = "PLAN " + "y" * 300
+    say(long, "--kind", "split")
+    say("go", "--to", "me")
+    assert long in wake()[1], "a broadcast split is delivered whole"
+
+
+def test_read_ids():  # C16
+    say, _ = room_of("c16")
+    a, b, c = say("m-one"), say("m-two"), say("m-three")
+    out = run("read", "--id", a, c, "--room", "c16", who="me")[1]
+    assert "m-one" in out and "m-three" in out and "m-two" not in out, out
+
+
+def test_post_dash():  # C22
+    say, _ = room_of("c22")
+    run("post", "-", "--room", "c22", stdin="from stdin", who="x")
+    assert "from stdin" in run("read", "--room", "c22", who="me")[1], "'-' reads stdin"
+
+
+def test_name_with_to():  # C15
+    say, wake = room_of("c15")
+    run("join", "--room", "c15", who="x")
+    say("ask me about it", "--to", "x")
+    assert wake()[0] == 2, "a bare name in a post --to someone else must not wake"
+    say("x: go. me: wait", "--to", "x")
+    assert wake()[0] == 0, "'name:' wakes past --to"
+    say("cc @me", "--to", "x")
+    assert wake()[0] == 0, "@name wakes past --to"
+    say("@all stop", "--to", "x")
+    assert wake()[0] == 0, "@all wakes past --to"
+
+
+def test_all_beats_to():  # loki #456: recipients must not narrow @all, and naming the human adds one
+    say, wake = room_of("all456")
+    run("join", "--role", "moderator", "--room", "all456", who="mo")
+    run("join", "--room", "all456", who="x")
+    say("@all stop", "--to", "x")
+    assert wake()[0] == 0, "@all wakes past --to"
+    for body in ("ready, @Dev. Leads: stop", "@all: @Dev wants nothing running"):
+        say(body, who="mo")
+        assert wake()[0] == 0, f"a broadcast naming the human still wakes the leads: {body!r}"
+
+
+def test_human_alias_to():  # the human posts under another alias
+    say, wake = room_of("bob")
+    run("join", "--role", "human", "--room", "bob", who="bob")
+    run("join", "--room", "bob", who="x")
+    say("go", "--to", "x", who="bob")
+    assert wake()[0] == 0, "a human post --to someone else wakes everyone"
+
+
+def test_to_all():
+    say, wake = room_of("toall")
+    run("join", "--room", "toall", who="x")
+    for to in ("all", "Everyone", "all,x"):
+        out = say("stop", "--to", to)
+        assert "warning" not in out and wake()[0] == 0, (to, out)
+    run("join", "--room", "toall", who="all")
+    say("stop", "--to", "all")
+    assert wake()[0] == 2, "an agent really called all gets its own posts"
+
+
+def test_close_text_mine():  # --mine filters the wake only: the last batch is printed
+    say, wake = room_of("bye")
+    run("join", "--role", "moderator", "--room", "bye", who="mo")
+    run("close", "all done, see report", "--room", "bye", who="mo")
+    rc, out = wake()
+    assert rc == 4 and "all done, see report" in out, (rc, out)
+
+
 def test_wrap():
     import chat  # the chat feed breaks between words, never inside one
     assert chat.wrap("alpha beta gamma", 12) == "alpha beta\ngamma"
@@ -793,6 +895,16 @@ def rest_b():
     test_discord()
     test_mine()
     test_read_max()
+    test_mod_to_other()
+    test_broadcast_to_all()
+    test_split_not_cut()
+    test_read_ids()
+    test_post_dash()
+    test_name_with_to()
+    test_all_beats_to()
+    test_human_alias_to()
+    test_to_all()
+    test_close_text_mine()
     test_wrap()
     test_watch()
     test_final_warning()
