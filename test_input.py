@@ -144,6 +144,14 @@ def main(part):
             res["up over line breaks"] = (sent("one", "<s-enter>", "two", "<up>", "X"), "oneX\ntwo")
             keys(h, "ends in a line break\r"); time.sleep(0.5)
             res["a pasted last line break does not send"] = (sent("!"), "ends in a line break\n!")
+            lock = sqlite3.connect(db, isolation_level=None)
+            keys(h, "slow"); time.sleep(0.5)
+            n = len(posts())
+            lock.execute("begin immediate"); keys(h, "<enter>"); time.sleep(0.5)  # the box waits for the database
+            keys(h, "one\rtwo\rthree"); time.sleep(0.3)
+            lock.execute("commit"); lock.close(); time.sleep(1.5)
+            res["a paste while sending is not split"] = (posts()[n:], ["slow"])
+            res["  and stays in the box"] = (sent("!"), "one\ntwo\nthree!")
             words = "the quick brown fox jumps over the lazy sleeping dog"
             keys(h, words)
             want = ["> the quick brown fox jumps over the", "  lazy sleeping dog"]
