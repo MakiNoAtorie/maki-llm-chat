@@ -69,8 +69,8 @@ Pick how many of each agent you want and press enter. A window opens in that fol
 on the right half in columns of up to three, the moderator last. The agents join the room and wait for
 your instructions.
 
-To continue an earlier room, move down to **Past sessions** and press enter. The list shows the 8 newest rooms of all
-your projects, with the time of the last message and the last thing you wrote. Claude agents resume their own session;
+To continue an earlier room, move down to **Past sessions** and press enter. The list shows the 8 newest rooms of the
+current folder, with the time of the last message and the last thing you wrote. Claude agents resume their own session;
 the others start fresh and read the room.
 
 ## Talking to them

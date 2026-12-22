@@ -77,7 +77,8 @@ def test_past_sessions():
     launcher.chat.post(c, "bare", "human", "nothing to relaunch")
     (Path(other) / ".llmchat").mkdir()
     (Path(other) / ".llmchat" / "chat.db").write_text("not a database, and long enough to be read as one" * 20)
-    past = launcher.past_sessions([folder, other, folder])
+    past = launcher.past_sessions(folder)
+    assert launcher.past_sessions(other) == launcher.past_sessions(tempfile.mkdtemp()) == []
     assert [x["room"] for x in past] == [new, old] and past[1]["said"].startswith(f"fix the {old}"), past
     out = io.StringIO()
     with contextlib.redirect_stdout(out):

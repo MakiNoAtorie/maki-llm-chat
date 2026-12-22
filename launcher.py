@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """llm-chat: pick agents with checkboxes and open one pane each, plus the chat pane, in the current folder."""
-import argparse, json, os, re, shutil, sqlite3, subprocess, sys, tempfile
+import argparse, json, os, re, shutil, sqlite3, subprocess, sys
 from datetime import datetime
 from pathlib import Path
 
@@ -33,27 +33,22 @@ def load():
     return items
 
 
-def past_sessions(folders=None, limit=8):
-    """Rooms that can be continued, newest message first, from every folder agents were launched in."""
-    if folders is None:
-        f, tmp = Path.home() / ".claude.json", Path(tempfile.gettempdir()).resolve()
-        known = json.loads(f.read_text(encoding="utf-8")).get("projects", {}) if f.exists() else {}
-        folders = [Path.cwd(), *(p for p in map(Path, known) if tmp not in p.resolve().parents)]  # temp folders hold canary rooms
-    found = []
-    for db in {Path(d).resolve() / ".llmchat" / "chat.db" for d in folders}:
-        if not db.exists(): continue
+def past_sessions(folder=".", limit=8):
+    """This folder's rooms that can be continued, newest message first."""
+    db, found = Path(folder).resolve() / ".llmchat" / "chat.db", []
+    if not db.exists(): return []
+    try:
+        c = chat.connect(db)
         try:
-            c = chat.connect(db)
-            try:
-                for r in c.execute("select room, max(ts) last from message group by room").fetchall():
-                    who = [p["alias"] for p in c.execute("select alias from participant where room=? and role in ('lead', 'moderator')", (r["room"],))]
-                    if not any((db.parent / f"{r['room']}-{x}.json").exists() for x in who): continue  # nothing to relaunch
-                    said = c.execute("select body from message where room=? and author='human' and body not like 'Room reopened:%'"
-                                     " and kind!='close' order by id desc limit 1", (r["room"],)).fetchone()
-                    found.append(dict(room=r["room"], db=db, last=r["last"], said=" ".join(said["body"].split()) if said else ""))
-            finally: c.close()
-        except (sqlite3.Error, OSError): continue  # one broken database must not block the picker
-    return sorted(found, key=lambda x: x["last"], reverse=True)[:limit]
+            for r in c.execute("select room, max(ts) last from message group by room order by last desc").fetchall():
+                who = [p["alias"] for p in c.execute("select alias from participant where room=? and role in ('lead', 'moderator')", (r["room"],))]
+                if not any((db.parent / f"{r['room']}-{x}.json").exists() for x in who): continue  # nothing to relaunch
+                said = c.execute("select body from message where room=? and author='human' and body not like 'Room reopened:%'"
+                                 " and kind!='close' order by id desc limit 1", (r["room"],)).fetchone()
+                found.append(dict(room=r["room"], db=db, last=r["last"], said=" ".join(said["body"].split()) if said else ""))
+        finally: c.close()
+    except (sqlite3.Error, OSError): return []  # a broken database must not block the picker
+    return found[:limit]
 
 
 def resume(past, deadline="8h", dry_run=False):
