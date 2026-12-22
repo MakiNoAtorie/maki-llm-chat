@@ -51,7 +51,7 @@ def past_sessions(folder=".", limit=8):
     return found[:limit]
 
 
-def resume(past, deadline="8h", dry_run=False):
+def resume(past, deadline=chat.timedelta(hours=8), dry_run=False):
     """Continue a past room: raise its window if its agents still run, else reopen it and bring them back."""
     db, rid = past["db"], past["room"]
     if dry_run: return print(f"would continue {rid} in {db.parent.parent}")
@@ -63,7 +63,7 @@ def resume(past, deadline="8h", dry_run=False):
     if not alive or r["status"] != "open" or chat.deadline_passed(r):
         with chat.tx(c):  # closed first: reopen refuses a room that is still open, as after a closed window
             c.execute("update room set status='closed', deadline=case when deadline is null then null else ? end where id=?",
-                      (chat.iso(chat.now() + chat.duration(deadline)), rid))
+                      (chat.iso(chat.now() + deadline), rid))
             chat.reopen(c, rid, "human")
         chat.rouse(c, rid)
     chat.raise_window(f"{rid}: ")
@@ -100,9 +100,10 @@ def clip(s, n):
     """Cut to n columns: a wrapped line would break the redraw."""
     out = ""
     for ch in s:
+        if not ch.isprintable(): ch = " "
         n -= cells(ch)
         if n < 0: break
-        out += ch if ch.isprintable() else " "
+        out += ch
     return out
 
 
@@ -116,16 +117,18 @@ def pick(items, keys=None, past=()):
     os.system("")  # turns on ANSI escapes in the Windows console
     cur, done, first = 0, False, True
     print("space on/off, left/right or 0-9 count, enter start, esc cancel")
-    rows, cols = [*items, *past], shutil.get_terminal_size().columns - 1
-    height = len(rows) + 2 * bool(past)
+    rows, (cols, lines) = [*items, *past], shutil.get_terminal_size()
+    title = ["", "Past sessions (last message; enter continues)"] if past else []
+    shown = [*range(len(items)), *title, *range(len(items), len(rows))]
+    height = min(len(shown), max(lines - 2, 1))  # the redraw cannot reach above the top of the window
     for k in [None, *(keys or [])] if keys is not None else keys_with_first():
         if k is not None: cur, done = step(rows, cur, k)
         if done is not False: break
         if not first: print(f"\x1b[{height}A", end="")
         first = False
-        for i, it in enumerate(rows):
-            if i == len(items): print("\x1b[K\n" + clip("Past sessions (last message; enter continues)", cols), end="\x1b[K\n")
-            line = clip(f"{'>' if i == cur else ' '} {row(it)}", cols)
+        top = min(max(shown.index(cur) - height // 2, 0), len(shown) - height)
+        for i in shown[top:top + height]:
+            line = clip(i if isinstance(i, str) else f"{'>' if i == cur else ' '} {row(rows[i])}", cols - 1)
             print(("\x1b[7m" + line + "\x1b[0m") if i == cur else line, end="\x1b[K\n", flush=True)
     if done and "room" in rows[cur]: return rows[cur]
     return done and [dict(it) for it in items for _ in range(it.get("n", 0))]
@@ -142,7 +145,7 @@ def command(db, rid, chosen, ask=False):
     return chat.window_cmd(db, rid, agents, mod, ask)
 
 
-def launch(chosen, folder=".", deadline="8h", ask=False, dry_run=False):
+def launch(chosen, folder=".", deadline=chat.timedelta(hours=8), ask=False, dry_run=False):
     roles = [x.get("role") for x in chosen]
     if roles.count("moderator") == len(roles): chat.die("tick at least one agent")
     if roles.count("moderator") > 1: chat.die("tick at most one moderator")
@@ -150,7 +153,7 @@ def launch(chosen, folder=".", deadline="8h", ask=False, dry_run=False):
     db = folder / ".llmchat" / "chat.db"
     c = chat.connect(db)
     # wt -w names a window globally: the folder name keeps two projects' rooms apart
-    rid = chat.create_room(c, TOPIC, chat.duration(deadline), re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-")[:24] or "chat")
+    rid = chat.create_room(c, TOPIC, deadline, re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-")[:24] or "chat")
     chat.ensure(c, rid, "human", "human")
     names = {rt: iter(v + [f"{rt}{i}" for i in range(len(v) + 1, 100)]) for rt, v in NAMES.items()}
     for x in chosen:
@@ -173,7 +176,7 @@ def install():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="llm-chat", description=__doc__)
-    ap.add_argument("--deadline", default="8h", help="room deadline, e.g. 90m or 8h")
+    ap.add_argument("--deadline", type=chat.duration, default="8h", help="room deadline, e.g. 90m or 8h")
     ap.add_argument("--ask", action="store_true", help="keep permission prompts")
     ap.add_argument("--dry-run", action="store_true", help="print the wt command instead of running it")
     ap.add_argument("--install", action="store_true", help="put the llm-chat command on PATH")

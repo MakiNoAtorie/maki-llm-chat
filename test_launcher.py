@@ -43,7 +43,7 @@ def test_command():
         launcher.launch(chosen, d, dry_run=True)
     cmd = out.getvalue()
     assert [x["alias"] for x in chosen] == ["odin", "thor", "kitsune", "zeus"]  # Norse for Claude, Japanese for opencode
-    rid = d.rsplit("\\", 1)[-1].lower().replace("_", "-")
+    rid = d.rsplit("\\", 1)[-1].lower().replace("_", "-").strip("-")
     for a in ("odin", "thor", "kitsune", "zeus", "human"): assert f"{rid}: {a}" in cmd, (a, rid, cmd)
     assert "-V -s 0.500" in cmd and "-H -s 0.500" in cmd and "0.667" not in cmd, cmd  # two columns of two, equal
     zeus = open(f"{d}/.llmchat/{rid}-zeus.ps1", encoding="utf-8-sig").read()
@@ -85,6 +85,14 @@ def test_past_sessions():
         got = launcher.pick(items(), ["up", " ", "5", "\r"], past)
         assert isinstance(launcher.pick(items(), ["\r"], past), list)  # enter on an agent still starts a new room
     assert got["room"] == old and "Past sessions" in out.getvalue() and "2026-01-0" in out.getvalue(), got
+    real_size, launcher.shutil.get_terminal_size = launcher.shutil.get_terminal_size, lambda: os.terminal_size((60, 10))
+    try:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out): launcher.pick(items(), ["up", "\r"], past)
+    finally: launcher.shutil.get_terminal_size = real_size
+    frames = out.getvalue().split("\x1b[8A")  # 10 rows: help line, 8 rows of list, cursor
+    assert len(frames) == 2 and frames[1].count("\n") == 8 and f"> 2026-01-0" in frames[1], frames
+    assert launcher.clip("a\u200bb", 9) == "a b" and launcher.clip("\u200b" * 9, 3) == "   "
     assert launcher.cells("\u65e5") == 2 and launcher.clip("\u65e5" * 9, 5) == "\u65e5" * 2
 
     calls, real = [], (launcher.chat.rouse, launcher.chat.raise_window, launcher.chat.running)
