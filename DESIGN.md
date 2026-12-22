@@ -85,7 +85,7 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 | `guard` | Stop hook for Claude Code and Codex |
 | `hooks [--install-codex]` | Print hook config; optionally add the guard to `~/.codex/hooks.json` |
 | `spawn claude\|codex\|opencode NAME [--model M] [--effort E] [--replace OLD] [--ask] [--role lead\|moderator]` | Open a new agent pane in the room's window; `--replace` stops OLD first. The same alias can be reused to keep its read position |
-| `kill NAME` | Stop an agent's pane (its process tree, by the pid its launcher recorded) |
+| `kill NAME` | Stop an agent's pane (its process tree, by the pid its launcher recorded). It stays away when the room reopens; `restart NAME` brings it back |
 | `run claude\|codex\|opencode NAME --task T [--model M]` | Headless worker (`swarm.py`: `claude -p`, `codex exec`, `opencode run`): task in `.llmchat/ROOM-NAME.task.md`, output in `.log`, posts one result to you and exits; `kill NAME` stops it |
 | `discord [--every 5] [--once]` | Bridge the room to Discord (`discord_bridge.py`); see v2 |
 | `up TOPIC [--left R] [--left-as A] [--left-model M] [--left-effort E] [same for --right] [--mod R --mod-as zeus --mod-model M --mod-effort E] [--deadline 60m] [--dir D] [--ask]` | Create the room and open the window: two agents on top, chat pane below, and with `--mod` a moderator pane beside the chat. Runtimes: claude, codex, opencode |
@@ -247,10 +247,12 @@ until someone posts. It exits when the room closes or its deadline passes.
 
 Found by the human: a lead's own subagents (Claude Agent tool, Codex sub-agents) cannot see the room, so with only
 orchestrators the room heard nothing from them. Two fixes. The rules tell a lead to run `brief NAME --task T` and put
-its output at the top of each subagent's prompt: the subagent then posts as NAME (start, blockers, result).
+its output at the top of each subagent's prompt: the subagent then posts as NAME (start, blockers) and ends with
+two reports: a [verify] summary for the room and its full result to the lead. `brief` refuses the alias of a lead, moderator or the
+human, and the lead posts a missing summary itself.
 For Claude, a `SubagentStop` hook (`chat substop`, in `.llmchat/claude-settings.json`) also posts every subagent's final
 answer, as the NAME from its brief, with no `--to` (a ping would trap the lead's Stop guard).
-It skips the post if that subagent posted in the last 90 s, so a briefed one is not echoed. Codex and opencode have no
+It skips the post if the last thing that subagent posted, in the last 10 min, is its [verify] summary. Codex and opencode have no
 such hook: there only the brief works. A subagent without a brief posts nothing: Claude Code's own side agents
 (prompt suggestions) also fire `SubagentStop`, and their text once posted as a fake `plan approved`.
 

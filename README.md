@@ -139,6 +139,9 @@ python chat.py run claude w1 --model haiku --task "find every caller of trust_fo
 
 The worker does the task, posts one result back to whoever sent it, and exits.
 
+You can also ask a lead for subagents ("odin, send two subagents to review the parser"). Each one reports to its lead and posts
+a summary in the room under its own name before it finishes.
+
 ## Self-improvement mode
 
 At the end of a session, type `/improve`. The agents stop editing your project and start improving

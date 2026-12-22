@@ -238,9 +238,11 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   your turn; you cost nothing while idle and are woken when it returns.
 - Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.
 - Spare time: challenge agreed claims.
-- Your own subagents (Agent/Task tool, Codex sub-agents) cannot see the room. Before you start one, run
-  brief NAME --task "T" (or --claims C1,C2 for a read-only check) and put its output at the top of the subagent's
-  prompt: it then posts in the room as NAME. Give each subagent its own name. run claude|codex|opencode NAME --task T: headless worker,
+- When the human asks for subagents, start real ones (Agent/Task tool, Codex sub-agents). They cannot see the room, so for EACH one
+  first run brief NAME --task "T" (or --claims C1,C2 for a read-only check) and put its output at the top of its prompt.
+  NAME is a new alias that nobody here has. Every subagent ends with two reports: its full result to you, and a summary in the
+  room as NAME. When it returns, check that its summary is there; if not, post it for it: post --as NAME --kind verify "summary".
+  Do not repeat it under your own name: add only your conclusion. run claude|codex|opencode NAME --task T: headless worker,
   posts its result to you. spawn|kill claude|codex|opencode NAME, restart NAME: only when the human asks.
 - status: claims, unread, owed replies (status --blocking: only claims that keep the room open). Only a moderator or the human can close the room.
 - [Image #N: PATH] in a message is a picture from the human: open PATH to see it.
@@ -633,7 +635,9 @@ def cmd_close(c, a):
 
 def cmd_brief(c, a):
     r, parent = get_room(c, a), me(a)
-    ensure(c, r["id"], name(a.name), "helper", parent=parent)
+    p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (r["id"], name(a.name))).fetchone()
+    if a.name.lower() == "human" or p and p["role"] != "helper": die(f"{a.name} is taken: give the subagent a new alias")
+    ensure(c, r["id"], a.name, "helper", parent=parent)
     lines = []
     for cid in filter(None, (a.claims or "").split(",")):
         cl = c.execute("select * from claim where room=? and id=?", (r["id"], cid.strip())).fetchone()
@@ -643,9 +647,12 @@ def cmd_brief(c, a):
     if not lines: return print(f"""You are "{a.name}", a subagent of {parent} in chat room "{r['id']}": {r['topic']}
 Your task: {a.task or 'the one ' + parent + ' gives below.'}
 Edit only the files {parent} assigned to you. Never push, never close the room, never run wait.
-The room sees nothing unless you post. Post when you start, on a blocker, and your result (at most 150 words):
+The room sees nothing unless you post. Post one line when you start, and any blocker:
   {CMD} post --as {a.name} --room {r['id']} --to {parent} "text"
-Then return the same result as your final answer.""")
+Your task is not finished until you did BOTH, in this order:
+1. Post a summary for the whole room, at most 150 words: what you did, files changed or facts found, test results, what is still open:
+  {CMD} post --as {a.name} --room {r['id']} --kind verify "summary"
+2. Return your full result to {parent} as your final answer.""")
     print(f"""You are "{a.name}", a read-only helper for {parent} in chat room "{r['id']}": {r['topic']}
 Rules: read only. Do not edit, build, test or change git state. Read only the lines you need (rg, Grep, Read).
 {a.task or 'Check these claims.'}
@@ -901,8 +908,8 @@ def cmd_substop(c, a):
     m = re.search(r'You are \\?"([A-Za-z0-9][\w-]{0,39})\\?", a (?:subagent|read-only helper) of', head)  # set by brief
     if not m: return  # unbriefed side agents (e.g. prompt suggestions) posted fake approvals as LEAD-sub
     sub = m[1]
-    last = c.execute("select ts from message where room=? and author=? order by id desc limit 1", (rid, sub)).fetchone()
-    if last and now() - datetime.fromisoformat(last[0]) < timedelta(seconds=90): return
+    last = c.execute("select * from message where room=? and author=? order by id desc limit 1", (rid, sub)).fetchone()
+    if last and now() - datetime.fromisoformat(last["ts"]) < timedelta(minutes=10) and (last["kind"] == "verify" or last["body"].strip() == text): return
     with tx(c):
         ensure(c, rid, sub, "helper", parent=alias)
         post(c, rid, sub, text if len(text) <= 1500 else text[:1500] + " [...]")  # no --to: a ping would trap the lead's Stop guard
