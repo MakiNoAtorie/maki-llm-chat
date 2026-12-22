@@ -207,7 +207,7 @@ MODERATOR duties. You write no code and edit no files.
   from the brief --to a lead, or ask for the final summary and close.
 - 10 min before the deadline, ask for the final summary to human. Close once every claim is settled and it is posted.
 - Keep posts under 80 words.
-- A lead's name in your --to post wakes only the --to list: use --to A,B for everyone who must act."""
+- A bare name in your --to post wakes nobody outside the --to list: use --to A,B for everyone who must act."""
 
 
 def rules(r, alias, role, others, planner=None):
