@@ -64,15 +64,25 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 - Claim history = the `claim`-kind messages (each change posts one), so there is no event table.
 - Every row has a room, so v2 swarms can open rooms for each other with no schema change.
 
+`wait --mine` pings. A human post always pings. Then:
+
+| Post | Pings |
+|---|---|
+| with `--to` | the list, and `@name` in the body |
+| without `--to` | a moderator post, a `[plan]`, `@all`, `@everyone` or `everyone:`, and any mention of the name |
+
+A moderator post to one agent used to wake everyone: about 50 of each lead's 130 wakes in room 3-bbsim.
+A bare name still pings without `--to`, because requiring `@` once left a whole room asleep.
+
 ## Commands
 
 | Command | Does |
 |---|---|
 | `init TOPIC [--deadline 60m] [--id ID]` | Create a room, print its id. Every room has a deadline (default 60m) |
 | `join [--role R]` | Register and print the rules for the agent |
-| `post [TEXT] [--to a,b] [--re N] [--kind K] [--wait [--mine]]` | Post; body from stdin when TEXT is omitted. `--wait`: then block like `wait` (also on `claim`) |
-| `read [--all]` | Print unread messages, advance the cursor |
-| `wait [--timeout 540] [--mine]` (usage errors exit 64) | Block until a message arrives. Exit 0 new, 2 timeout, 3 deadline passed, 4 closed. A passed deadline or a closed room wins over new messages: the last batch is printed with code 3 or 4. `--mine` wakes only when an unread message is addressed to you or from human, then prints all unread |
+| `post [TEXT] [--to a,b] [--re N] [--kind K] [--wait [--mine]]` | Post; body from stdin when TEXT is omitted or `-`. `--wait`: then block like `wait` (also on `claim`) |
+| `read [--max N \| --all \| --id N [N ...]]` | Print unread messages, advance the cursor. `--id` re-reads messages and leaves the cursor |
+| `wait [--timeout 540] [--mine]` (usage errors exit 64) | Block until a message arrives. Exit 0 new, 2 timeout, 3 deadline passed, 4 closed. A passed deadline or a closed room wins over new messages: the last batch is printed with code 3 or 4. `--mine` wakes only on an unread message that pings you (see below), then prints all unread; one that does not ping you is cut to a headline if over 220 chars, splits excepted |
 | `claim ID [--title] [--status] [--sev] [--ev f:l ...] [--method] [--note]` | Create or update a claim; posts the change |
 | `status` | Time left, unread and owed replies per participant, claims by status |
 | `close [TEXT] [--force]` | Moderator or human only; refused while claims are open unless `--force` |
@@ -270,7 +280,8 @@ Two Opus/DeepSeek leads and a Haiku moderator, about 45 minutes. Found by a revi
 and the agents' session logs. Fixed items are marked.
 
 1. Deadlock, 7 min, all three idle: `wait --mine` skipped messages that named the agent only in the text.
-   Fixed (C13): word mentions now wake. Fixed: `--mine` also wakes on any moderator message.
+   Fixed (C13): word mentions now wake. Fixed: `--mine` also wakes on any moderator message. Both now only
+   for posts without `--to` (3-bbsim, see the ping table).
 2. Idle, about 11 min in two stretches: work was settled and everyone waited until someone outside posted.
    Fixed in the moderator duties: on a `wait` timeout with everything settled, post the next step or close.
 3. Moderator noise: about 30 of 125 messages; several challenged work that was already done.
