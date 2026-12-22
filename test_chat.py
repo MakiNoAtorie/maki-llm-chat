@@ -155,6 +155,7 @@ def main():
     assert rc == 1 and "C1" in out, out
     assert "needs a run" in run("claim", "C1", "--status", "agreed", who="hera")[1]  # method is still read
     run("claim", "C1", "--status", "agreed", "--method", "ran", who="hera")
+    assert "already exists as agreed" in run("claim", "C1", "--title", "other", who="odin")[1]  # a settled id is not reused
     assert "culling inverted" in run("status", "--room", room)[1]
     assert run("status", "--room", room, "--blocking")[1].rstrip().endswith("blocking claims:")
     assert run("close", "done", who="zeus") == (0, "closed\n")

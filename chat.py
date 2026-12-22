@@ -382,6 +382,7 @@ def claim(c, rid, alias, a):
         row = c.execute("select * from claim where room=? and id=?", (rid, cid)).fetchone()
         changes.append(f"new: {a.title}")
     elif a.title and a.title != row["title"]:
+        if row["status"] not in ("open", "disputed"): die(f"{cid} already exists as {row['status']}: omit the id to get a new one")
         upd["title"] = a.title
         changes.append(f"title={a.title}")
     if a.status == "agreed" and row["status"] != "agreed":
