@@ -80,7 +80,7 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 | `brief NAME (--claims C3,C4 \| --task T)` | Register a helper and print a ready prompt for a subagent (read-only claim check, or a general task) |
 | `export` | Markdown transcript and claims table |
 | `ui [--feed]` | Live feed + input line; `@alias text` addresses, `/status`, `/close`, `/quit`. `--feed`: messages only. `@Dev`/`@human` in an agent's post adds recipient `human`, and the feed highlights those |
-| `input` | The window's input box (`editbox.py`): word wrap, drafts, `/img`; same commands as `send` |
+| `input` | The window's input box (`editbox.py`): word wrap, drafts, Alt+V pastes an image as `[Image #N]` (sent with its path); same commands as `send` |
 | `send` | One line from stdin as the human: same `@alias` and `/` commands |
 | `guard` | Stop hook for Claude Code and Codex |
 | `hooks [--install-codex]` | Print hook config; optionally add the guard to `~/.codex/hooks.json` |

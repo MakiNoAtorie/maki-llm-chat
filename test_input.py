@@ -68,6 +68,14 @@ def test_clipboard():
     assert editbox.clipboard() == "héllo\r\n語😀"
 
 
+def test_images():
+    folder = Path(tempfile.mkdtemp())
+    (folder / "2.png").touch()
+    assert chat.image_paths("a [Image #2] b [Image #3]", folder) == f"a [Image #2: {folder / '2.png'}] b [Image #3]"
+    e = editbox.Editor(); e.insert("see [Image #12]"); e.key("bs")
+    assert e.text == "see "
+
+
 def main(part):
     home = Path(tempfile.mkdtemp())
     db = home / "chat.db"
@@ -190,7 +198,7 @@ if __name__ == "__main__":
         ps = [subprocess.Popen([sys.executable, __file__, part]) for part in ("short", "tall", "units")]
         sys.exit(any([p.wait() for p in ps]))
     if sys.argv[1] == "units":
-        test_rows(); test_editor(); test_clipboard()
+        test_rows(); test_editor(); test_images(); test_clipboard()
         sys.exit(print("ok units"))
     res = main(sys.argv[1])
     bad = {n: v for n, v in res.items() if v[0] != v[1]}

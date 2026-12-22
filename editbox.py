@@ -105,7 +105,8 @@ class Editor:
                 self.goal = None
             if not shift: self.anchor = None
         elif name in ("bs", "del"):
-            if a == b and name == "bs": a = left if ctrl else max(p - 1, 0)
+            if a == b and name == "bs" and (img := re.search(r"\[Image #\d+\]$", t[:p])): a = img.start()
+            elif a == b and name == "bs": a = left if ctrl else max(p - 1, 0)
             elif a == b: b = right if ctrl else min(p + 1, len(t))
             self.replace(a, b, "")
         elif name == "esc": self.take()
@@ -169,8 +170,9 @@ def type_into(pid, text):
 
 
 class Box(Editor):
-    def __init__(self, file=None):
+    def __init__(self, file=None, image=lambda: None):
         super().__init__()
+        self.image = image  # saves the clipboard image and returns its [Image #N], or None
         self.file, self.saved = file, None
         try:
             old = json.loads(file.read_text(encoding="utf-8"))
@@ -246,6 +248,14 @@ class Box(Editor):
             self.k.ReadConsoleInputW(self.hin, ctypes.byref(ev), 1, ctypes.byref(n))
             ctrl, shift, ch = bool(ev.state & CTRL), bool(ev.state & SHIFT), ev.ch
             altgr = ctrl and ev.state & ALT
+            alt_v = ev.vk == 86 and ev.state & ALT and not ctrl  # Windows Terminal keeps ctrl+v for itself
+            text = clipboard() if ev.vk == 86 and ctrl and not altgr else ""
+            if alt_v or ev.vk == 86 and ctrl and not altgr and not text:
+                if label := self.image(): self.insert(label + " ")
+                else: sys.stdout.write("\a")
+                ahead = self.pending()  # typed while the image was being saved
+                self.draw()
+                continue
             for _ in range(max(ev.repeat, 1)):
                 if ev.vk == 13 or ch in "\r\n":
                     if ctrl or shift or not ahead and (self.burst or self.pending(30)): self.insert("\n", typing=self.burst)
@@ -266,7 +276,7 @@ class Box(Editor):
                     if a != b:
                         if clipboard(self.text[a:b]) and ev.vk == 88: self.replace(a, b, "")
                     elif ev.vk == 67: self.take()
-                elif ctrl and ev.vk == 86: self.insert(clipboard())
+                elif ctrl and ev.vk == 86: self.insert(text)
                 elif ctrl and ev.vk in (65, 89, 90): self.key(chr(ev.vk).lower())
                 elif ch == "\t": self.insert(ch)
             if not self.pending(): self.draw()

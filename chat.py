@@ -230,7 +230,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   prompt: it then posts in the room as NAME. Give each subagent its own name. run claude|codex|opencode NAME --task T: headless worker,
   posts its result to you. spawn|kill claude|codex|opencode NAME, restart NAME: only when the human asks.
 - status: claims, unread, owed replies (status --blocking: only claims that keep the room open). Only a moderator or the human can close the room.
-- [image: PATH] in a message is a picture from the human: open PATH to see it.
+- [Image #N: PATH] in a message is a picture from the human: open PATH to see it.
 Start: run read.""" + (MOD_RULES if role == "moderator" else "")
 
 
@@ -670,39 +670,45 @@ def cmd_send(c, a):
 
 
 def save_image(folder):
-    """Save the clipboard image as a PNG and return its path, or None."""
-    p = folder / f"{datetime.now():%Y%m%d-%H%M%S}.png"
+    """Save the clipboard image as N.png and return the text that stands for it, or None."""
     folder.mkdir(parents=True, exist_ok=True)
+    n = max((int(f.stem) for f in folder.glob("*.png") if re.fullmatch(r"\d{1,6}", f.stem)), default=0) + 1
+    p = folder / f"{n}.png"
     subprocess.run(["powershell", "-NoProfile", "-STA", "-Command",
                     "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $i = [Windows.Forms.Clipboard]::GetImage(); "
-                    f"if ($i) {{ $i.Save({q(p)}, [Drawing.Imaging.ImageFormat]::Png) }}"], stdin=subprocess.DEVNULL)
-    return p if p.exists() else None
+                    f"if ($i) {{ $i.Save({q(p)}, [Drawing.Imaging.ImageFormat]::Png) }}"],
+                   stdin=subprocess.DEVNULL, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    return f"[Image #{n}]" if p.exists() else None
+
+
+def image_paths(text, folder):
+    """Add the file path to each [Image #N] that has a file."""
+    def full(m):
+        p = folder / f"{m[1]}.png"
+        return f"[Image #{m[1]}: {p}]" if p.exists() else m[0]
+    return re.sub(r"\[Image #(\d+)\]", full, text)
 
 
 def cmd_input(c, a):
-    """The input pane: posts each message. /img [text] saves the clipboard image under .llmchat/img and posts its path."""
+    """The input pane: posts each message. A pasted image is saved under .llmchat/img and shown as [Image #N]."""
     import editbox
     for s in (signal.SIGBREAK, signal.SIGINT): signal.signal(s, signal.SIG_IGN)  # ctrl+break must not kill the box
     if not os.environ.get("CHAT_INPUT_CHILD"):  # restart it here: after ctrl+break PowerShell cannot
         while True:
             subprocess.run([sys.executable, str(HERE), "input"], env=dict(os.environ, CHAT_INPUT_CHILD="1"))
             time.sleep(1)
-    box = editbox.Box(db_path().parent / f"{get_room(c, a, any_open=True)['id']}-input.draft")
-    print("\x1b[90m" + wrap("'@name text' addresses someone. /img [text] posts the copied image. /status /close /open /improve. "
+    img = db_path().parent / "img"
+    box = editbox.Box(db_path().parent / f"{get_room(c, a, any_open=True)['id']}-input.draft",
+                      lambda: save_image(img))
+    print("\x1b[90m" + wrap("'@name text' addresses someone. Alt+V pastes a copied image. /status /close /open /improve. "
                             "Ctrl+Up/Down: earlier messages. Shift+Enter: new line") + "\x1b[0m")
     while True:
         line = box.read()
         if not line.strip(): continue
         print(f"\x1b[90m{wrap('> ' + line)}\x1b[0m")
         try:
-            if img := re.match(r"\s*/img\b(.*)", line, re.S):
-                p = save_image(db_path().parent / "img")
-                if not p:
-                    print("no image on the clipboard")
-                    continue
-                line = f"{img[1].strip()} [image: {p}]".strip()
             rid, alias = ui_room(c, a)
-            say(c, rid, alias, line)
+            say(c, rid, alias, image_paths(line, img))
         except SystemExit:  # die() already printed why
             pass
         except Exception as e:
