@@ -121,12 +121,13 @@ def recipient(c, rid, t):
     """The alias as it is spelled in the room; whoever has the human role is addressed as human."""
     if t.lower() in (HUMAN_NAMES.lower(), "human"): return "human"
     p = c.execute("select alias, role from participant where room=? and lower(alias)=lower(?) order by alias=? desc", (rid, t, t)).fetchone()
+    if not p and t.lower() in ("all", "everyone"): return "@all"  # no alias can hold an @
     return t if not p else "human" if p["role"] == "human" else p["alias"]
 
 
 def unknown(c, rid, to):
     here = [p["alias"] for p in c.execute("select alias from participant where room=?", (rid,))]
-    lost = [t for t in (to or "").split(",") if t and recipient(c, rid, t) not in (*here, "human")]
+    lost = [t for t in (to or "").split(",") if t and recipient(c, rid, t) not in (*here, "human", "@all")]
     return f"warning: nobody here is called {', '.join(lost)}, so this wakes nobody by that name. Here: {', '.join(here)}" if lost else ""
 
 
@@ -240,7 +241,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
   position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you', 'you:', '@all', any human post and, in posts
-  without --to, your name, a [plan] or a moderator. So use --to for one agent and @all when everyone must act. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
+  without --to, your name, a [plan] or a moderator. So use --to for one agent and @all or --to all when everyone must act. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
 - Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.
 - Spare time: challenge agreed claims.
@@ -343,7 +344,7 @@ def pings(alias, m, mods={}):
     """Does this message address alias? Human posts and '@all'/'everyone:' always do. With --to: that list, '@alias' and
     'alias:'. Without: moderator posts, plans and any mention of the name (needing '@' once left a whole room asleep)."""
     body, to = m["body"], (m["recipients"] or "").split(",")
-    if m["author"] == "human" or mods.get(m["author"]) == "human" or alias in to or TO_ALL.search(body): return True
+    if m["author"] == "human" or mods.get(m["author"]) == "human" or alias in to or "@all" in to or TO_ALL.search(body): return True
     # post() adds human to the list on an @Dev mention: such a post is still a broadcast
     broadcast = to == [""] or (to == ["human"] and AT_HUMAN.search(body))
     if broadcast and (m["author"] in mods or m["kind"] == "plan"): return True

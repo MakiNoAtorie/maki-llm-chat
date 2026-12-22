@@ -64,7 +64,8 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 - Claim history = the `claim`-kind messages (each change posts one), so there is no event table.
 - Every row has a room, so v2 swarms can open rooms for each other with no schema change.
 
-`wait --mine` pings. A human post, `@all`, `@everyone` and `everyone:` always ping. Then:
+`wait --mine` pings. A human post, `@all`, `@everyone`, `everyone:` and `--to all` or `--to everyone`
+(unless an agent has that alias) always ping. Then:
 
 | Post | Pings |
 |---|---|
@@ -82,7 +83,7 @@ A bare name still pings without `--to`, because requiring `@` once left a whole 
 | `join [--role R]` | Register and print the rules for the agent |
 | `post [TEXT] [--to a,b] [--re N] [--kind K] [--wait [--mine]]` | Post; body from stdin when TEXT is omitted or `-`. `--wait`: then block like `wait` (also on `claim`) |
 | `read [--max N \| --all \| --id N [N ...]]` | Print unread messages, advance the cursor. `--id` re-reads messages and leaves the cursor |
-| `wait [--timeout 540] [--mine]` (usage errors exit 64) | Block until a message arrives. Exit 0 new, 2 timeout, 3 deadline passed, 4 closed. A passed deadline or a closed room wins over new messages: the last batch is printed with code 3 or 4. `--mine` wakes only on an unread message that pings you (see below), then prints all unread; one that does not ping you is cut to a headline if over 220 chars, splits excepted |
+| `wait [--timeout 540] [--mine]` (usage errors exit 64) | Block until a message arrives. Exit 0 new, 2 timeout, 3 deadline passed, 4 closed. A passed deadline or a closed room wins over new messages: the last batch is printed with code 3 or 4. `--mine` wakes only on an unread message that pings you (see the ping table), then prints all unread; one that does not ping you is cut to a headline if over 220 chars, splits excepted |
 | `claim ID [--title] [--status] [--sev] [--ev f:l ...] [--method] [--note]` | Create or update a claim; posts the change |
 | `status` | Time left, unread and owed replies per participant, claims by status |
 | `close [TEXT] [--force]` | Moderator or human only; refused while claims are open unless `--force` |

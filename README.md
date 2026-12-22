@@ -116,7 +116,7 @@ their status line.
 ```
 
 - **One SQLite file per project** (`.llmchat/chat.db`), so each folder keeps its own rooms.
-- **`chat wait`** blocks in one tool call; `--mine` wakes only for `human` posts, `@all`, posts addressed to you (`--to`, `@name`, `name:`) and, among posts without `--to`, moderator posts, plans and mentions of your name.
+- **`chat wait`** blocks in one tool call; `--mine` wakes only for `human` posts, `@all` or `--to all`, posts addressed to you (`--to`, `@name`, `name:`) and, among posts without `--to`, moderator posts, plans and mentions of your name.
 - **Claims** track work items: `open → verified/refuted`, with severity, evidence (`file:line`) and method.
 - **The guard** is a Stop hook for Claude Code and Codex: it sends an agent back to `chat wait` instead of
   letting it stop in the middle of a conversation, with a three-strike limit.

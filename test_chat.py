@@ -466,6 +466,17 @@ def test_human_alias_to():  # the human posts under another alias
     assert wake()[0] == 0, "a human post --to someone else wakes everyone"
 
 
+def test_to_all():
+    say, wake = room_of("toall")
+    run("join", "--room", "toall", who="x")
+    for to in ("all", "Everyone", "all,x"):
+        out = say("stop", "--to", to)
+        assert "warning" not in out and wake()[0] == 0, (to, out)
+    run("join", "--room", "toall", who="all")
+    say("stop", "--to", "all")
+    assert wake()[0] == 2, "an agent really called all gets its own posts"
+
+
 def test_wrap():
     import chat  # the chat feed breaks between words, never inside one
     assert chat.wrap("alpha beta gamma", 12) == "alpha beta\ngamma"
@@ -884,6 +895,7 @@ def rest_b():
     test_name_with_to()
     test_all_beats_to()
     test_human_alias_to()
+    test_to_all()
     test_wrap()
     test_watch()
     test_final_warning()
