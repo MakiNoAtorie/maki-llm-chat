@@ -335,15 +335,15 @@ def cmd_wait(c, a):
 
 
 def bosses(c, rid):
-    """Aliases whose every post wakes everyone; the human may use another alias than 'human'."""
-    return {p[0] for p in c.execute("select alias from participant where room=? and role in ('moderator', 'human')", (rid,))}
+    """Alias -> role of the moderators and humans; the human may use another alias than 'human'."""
+    return {p[0]: p[1] for p in c.execute("select alias, role from participant where room=? and role in ('moderator', 'human')", (rid,))}
 
 
-def pings(alias, m, mods=()):
+def pings(alias, m, mods={}):
     """Does this message address alias? Human posts and '@all'/'everyone:' always do. With --to: that list, '@alias' and
     'alias:'. Without: moderator posts, plans and any mention of the name (needing '@' once left a whole room asleep)."""
     body, to = m["body"], (m["recipients"] or "").split(",")
-    if m["author"] == "human" or alias in to or TO_ALL.search(body): return True
+    if m["author"] == "human" or mods.get(m["author"]) == "human" or alias in to or TO_ALL.search(body): return True
     # post() adds human to the list on an @Dev mention: such a post is still a broadcast
     broadcast = to == [""] or (to == ["human"] and AT_HUMAN.search(body))
     if broadcast and (m["author"] in mods or m["kind"] == "plan"): return True

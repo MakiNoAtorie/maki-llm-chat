@@ -458,6 +458,14 @@ def test_all_beats_to():  # loki #456: recipients must not narrow @all, and nami
         assert wake()[0] == 0, f"a broadcast naming the human still wakes the leads: {body!r}"
 
 
+def test_human_alias_to():  # the human posts under another alias
+    say, wake = room_of("bob")
+    run("join", "--role", "human", "--room", "bob", who="bob")
+    run("join", "--room", "bob", who="x")
+    say("go", "--to", "x", who="bob")
+    assert wake()[0] == 0, "a human post --to someone else wakes everyone"
+
+
 def test_wrap():
     import chat  # the chat feed breaks between words, never inside one
     assert chat.wrap("alpha beta gamma", 12) == "alpha beta\ngamma"
@@ -875,6 +883,7 @@ def rest_b():
     test_post_dash()
     test_name_with_to()
     test_all_beats_to()
+    test_human_alias_to()
     test_wrap()
     test_watch()
     test_final_warning()
