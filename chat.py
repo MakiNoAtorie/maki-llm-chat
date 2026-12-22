@@ -521,14 +521,15 @@ def reopen(c, rid, alias):
 
 def running(pid_file):
     """The pid in the file if that process still runs. One started after the file was written only reuses the number."""
-    if not pid_file.exists(): return None
-    pid, k, t = int(pid_file.read_text(encoding="utf-8-sig")), ctypes.WinDLL("kernel32"), (ctypes.c_ulonglong * 4)()
+    try: pid, written = int(pid_file.read_text(encoding="utf-8-sig")), pid_file.stat().st_mtime
+    except (OSError, ValueError): return None  # missing, or cut short by a crash
+    k, t = ctypes.WinDLL("kernel32"), (ctypes.c_ulonglong * 4)()
     k.OpenProcess.restype = ctypes.c_void_p
     h = ctypes.c_void_p(k.OpenProcess(0x1000, False, pid))
     if not h: return None
     ok = k.GetProcessTimes(h, *(ctypes.byref(t, 8 * i) for i in range(4)))
     k.CloseHandle(h)
-    return pid if ok and not t[1] and t[0] / 1e7 - 11644473600 <= pid_file.stat().st_mtime + 1 else None
+    return pid if ok and not t[1] and t[0] / 1e7 - 11644473600 <= written + 1 else None
 
 
 def rouse(c, rid):
@@ -1016,8 +1017,9 @@ def claude_settings(db):
 def kill(db, rid, alias):
     f = db.parent / f"{rid}-{alias}.pid"
     if not f.exists(): return f"no running pane recorded for {alias}"
-    pid = f.read_text().strip()
-    f.unlink()
+    pid = running(f)  # Windows may have given the recorded number to another program
+    f.unlink(missing_ok=True)
+    if not pid: return f"{alias} was not running"
     r = subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, text=True)
     return f"stopped {alias} (pid {pid})" if r.returncode == 0 else f"{alias} (pid {pid}) was not running"
 
