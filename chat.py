@@ -1108,7 +1108,7 @@ def kill(db, rid, alias):
     pid = running(f)  # Windows may have given the recorded number to another program
     f.unlink(missing_ok=True)
     if not pid: return f"{alias} was not running"
-    r = subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, text=True)
+    r = subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True)
     return f"stopped {alias} (pid {pid})" if r.returncode == 0 else f"{alias} (pid {pid}) was not running"
 
 
