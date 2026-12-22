@@ -496,7 +496,8 @@ def improve(c, rid, alias):
     role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
     if role not in ("moderator", "human"): die("only a moderator or the human can start self-improvement mode")
     wake = []
-    if c.execute("select status from room where id=?", (rid,)).fetchone()["status"] != "open":
+    r = c.execute("select * from room where id=?", (rid,)).fetchone()
+    if r["status"] != "open" or deadline_passed(r):
         c.execute("update room set status='open', deadline=? where id=?", (iso(now() + timedelta(hours=2)), rid))
         wake = [r["alias"] for r in c.execute("select alias from participant where room=? and role in ('lead', 'moderator')", (rid,))]
     root, canary = HERE.parent, Path(tempfile.gettempdir()) / "llmchat-canary"
@@ -673,6 +674,8 @@ def say(c, rid, alias, line):
                 if line.split() in (["/close"], ["/close", "--force"]): close(c, rid, alias, None, "--force" in line)
                 elif to: post(c, rid, alias, to[2], to=to[1])
                 else: post(c, rid, alias, line)
+            r = c.execute("select * from room where id=?", (rid,)).fetchone()
+            if r["status"] == "open" and deadline_passed(r): print("The room's deadline has passed and its agents have stopped: type /open to continue.")
     except SystemExit:  # die() already printed why
         pass
     return True
