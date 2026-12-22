@@ -17,7 +17,7 @@ OPEN = ("open", "disputed")
 MAX_STRIKES = 3
 RUNTIMES = ["claude", "codex", "opencode"]
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
-FILE = re.compile(r"(?<![\w/.\\-])[\w/.\\-]*\w\.[A-Za-z][A-Za-z0-9]{1,4}(?!\w)")
+FILE = re.compile(r"(?<![\w/.\\-])[\w/.\\-]*\w\.(?:[A-Za-z][A-Za-z0-9]{1,9}|[chdmrCHR])(?!\w)")  # one letter: not e.g. or i.e.
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 
 SCHEMA = """
@@ -429,11 +429,15 @@ def claim(c, rid, alias, a):
 RELEASE = re.compile(r"^\s*release\b", re.I)  # only a leading 'release' frees files: 'release notes' must not
 
 
+def files_in(body): return [re.sub(r"^(?:\./)+", "", f.replace("\\", "/")) for f in FILE.findall(body)]
+
+
 def split_clash(c, rid, alias, body):
     if RELEASE.search(body): return ""
     out = []
+    mine = {f.lower() for f in files_in(body)}
     for who, files in held_files(c, rid).items():
-        clash = sorted(set(FILE.findall(body)) & set(files))
+        clash = sorted({f for f in files if f.lower() in mine})
         if who != alias and clash: out.append(f"{', '.join(clash)} also held by {who}")
     return "warning: " + "; ".join(out) + " (fine in separate worktrees; otherwise one writer per file)" if out else ""
 
@@ -443,7 +447,7 @@ def held_files(c, rid):
     held = {}
     for m in c.execute("select m.author, m.body from message m join participant p on p.room=m.room and p.alias=m.author"
                        " where m.room=? and m.kind='split' and p.role not in ('moderator', 'human') order by m.id", (rid,)):
-        held[m["author"]] = [] if RELEASE.search(m["body"]) else FILE.findall(m["body"])
+        held[m["author"]] = [] if RELEASE.search(m["body"]) else files_in(m["body"])
     return held
 
 
