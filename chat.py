@@ -117,10 +117,23 @@ def ensure(c, rid, alias, role="lead", runtime=None, parent=None):
 def reset(c, rid, alias): c.execute("update participant set strikes=0 where room=? and alias=?", (rid, alias))
 
 
+def recipient(c, rid, t):
+    """The alias as it is spelled in the room; whoever has the human role is addressed as human."""
+    if t.lower() in (HUMAN_NAMES.lower(), "human"): return "human"
+    p = c.execute("select alias, role from participant where room=? and lower(alias)=lower(?) order by alias=? desc", (rid, t, t)).fetchone()
+    return t if not p else "human" if p["role"] == "human" else p["alias"]
+
+
+def unknown(c, rid, to):
+    here = [p["alias"] for p in c.execute("select alias from participant where room=?", (rid,))]
+    lost = [t for t in (to or "").split(",") if t and recipient(c, rid, t) not in (*here, "human")]
+    return f"warning: nobody here is called {', '.join(lost)}, so this wakes nobody by that name. Here: {', '.join(here)}" if lost else ""
+
+
 def post(c, rid, author, body, kind="note", to=None, re_=None, claim=None):
     if c.execute("select status from room where id=?", (rid,)).fetchone()[0] == "closed": die(f"room {rid} is closed")
     ensure(c, rid, author)
-    if to: to = ",".join(dict.fromkeys("human" if t.lower() in (HUMAN_NAMES.lower(), "human") else t for t in to.split(",")))
+    if to: to = ",".join(dict.fromkeys(recipient(c, rid, t) for t in to.split(",")))
     if author != "human" and AT_HUMAN.search(body) and "human" not in (to or "").split(","): to = f"{to},human" if to else "human"
     cur = c.execute("insert into message(room, ts, author, recipients, kind, re, claim, body) values(?,?,?,?,?,?,?,?)",
                     (rid, iso(now()), author, to, kind, re_, claim, body))
@@ -273,6 +286,7 @@ def cmd_post(c, a):
             return print("closed")
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
         warn = split_clash(c, r["id"], alias, body) if a.kind == "split" and alias != "human" else ""
+        lost = unknown(c, r["id"], to)
         mid = post(c, r["id"], alias, body, a.kind, to, a.re)
         if a.kind == "final":
             pending = [m["id"] for m in unread(c, r["id"], alias)
@@ -283,7 +297,7 @@ def cmd_post(c, a):
                         f"({ids}). Run read and correct the final if needed.")
     print(mid, flush=True)
     # after the id, so output trimmed to the last lines keeps the warning; not a refusal: worktrees share file names
-    if warn := "\n".join(filter(None, (warn, alias != "human" and long_post(body)))): print(warn, file=sys.stderr, flush=True)
+    if warn := "\n".join(filter(None, (lost, warn, alias != "human" and long_post(body)))): print(warn, file=sys.stderr, flush=True)
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
 
@@ -313,7 +327,7 @@ def cmd_wait(c, a):
 def pings(alias, m, mods=()):
     """Does this message address alias? --to list, from human or a moderator, or '@alias'/'alias:' mention in the body."""
     if m["author"] == "human" or m["author"] in mods or m["kind"] == "plan" or alias in (m["recipients"] or "").split(","): return True
-    return bool(re.search(rf"(?<![\w@])(?:@)?{re.escape(alias)}(?![\w-])", m["body"]))
+    return bool(re.search(rf"(?<![\w@])(?:@)?{re.escape(alias)}(?![\w-])", m["body"], re.I))
 
 
 def waiting_file(rid, alias): return db_path().parent / f"{rid}-{alias}.waiting"
