@@ -1011,11 +1011,12 @@ def trust_folder(folder, runtime, home=None):
             f.write_text(text.rstrip("\n") + f"\n\n{section}\ntrust_level = \"trusted\"\n", encoding="utf-8")
 
 
-def agent_pane(db, rid, alias, runtime, model=None, effort=None, ask=False, role="lead"):
+def agent_pane(db, rid, alias, runtime, model=None, effort=None, ask=False, role="lead", dry_run=False):
     """Pane for an agent; saves its launch options and session id so restart can resume it."""
-    if not ask: trust_folder(db.parent.parent, runtime)
+    if not ask and not dry_run: trust_folder(db.parent.parent, runtime)
     o = dict(runtime=runtime, model=model, effort=effort, ask=ask, role=role, session=str(uuid.uuid4()))
-    (db.parent / f"{rid}-{alias}.json").write_text(json.dumps(o))
+    f = db.parent / f"{rid}-{alias}.json"
+    if not (dry_run and f.exists()): f.write_text(json.dumps(o))  # a dry run must not replace the session of a real agent
     return pane(db, rid, alias, launch_line(settings=claude_settings(db), alias=alias, **o), runtime, model)
 
 
@@ -1106,7 +1107,7 @@ def cmd_spawn(c, a):
     p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (rid, alias)).fetchone()
     if alias.lower() == "human" or p and p["role"] == "human": die(f"{alias} is the human")
     if a.replace != alias and running(db.parent / f"{rid}-{alias}.pid"): die(f"{alias} is running: use another name or --replace {alias}")
-    cmd = ["wt", "-w", rid, "split-pane", *agent_pane(db, rid, alias, a.runtime, a.model, a.effort, a.ask, a.role)]
+    cmd = ["wt", "-w", rid, "split-pane", *agent_pane(db, rid, alias, a.runtime, a.model, a.effort, a.ask, a.role, a.dry_run)]
     if a.dry_run: return print(subprocess.list2cmdline(cmd))
     if a.replace and a.replace != alias: retire(db, rid, name(a.replace))
     msg = (kill(db, rid, name(a.replace)) + "; " if a.replace else "") + f"spawned {alias} ({a.runtime}{' ' + a.model if a.model else ''})"
