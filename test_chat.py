@@ -383,6 +383,55 @@ def test_read_max():
     assert "y" * 300 in out, out
 
 
+def room_of(name):
+    run("init", name, "--id", name)
+    run("join", "--room", name, who="me")
+    say = lambda body, *a, who="x": run("post", body, "--room", name, *a, who=who)[1].strip()
+    wake = lambda: run("wait", "--mine", "--timeout", "1", "--room", name, who="me")
+    return say, wake
+
+
+def test_mod_to_other():  # C5
+    say, wake = room_of("c5")
+    run("join", "--role", "moderator", "--room", "c5", who="mo")
+    run("join", "--room", "c5", who="x")
+    say("for x", "--to", "x", who="mo")
+    say("end summary", "--to", "human", who="mo")
+    assert wake()[0] == 2, "a moderator post --to someone else must not wake"
+    say("for me", "--to", "me", who="mo")
+    assert wake()[0] == 0
+    say("for all", who="mo")
+    assert wake()[0] == 0
+
+
+def test_broadcast_to_all():  # C9
+    say, wake = room_of("c9")
+    for body in ("STOP, everyone: stop all jobs", "@all stop"):
+        say(body)
+        assert wake()[0] == 0, body
+
+
+def test_split_not_cut():  # C4
+    say, wake = room_of("c4")
+    long = "PLAN " + "y" * 300
+    say(long, "--kind", "split")
+    say("go", "--to", "me")
+    assert long in wake()[1], "a broadcast split is delivered whole"
+
+
+def test_read_ids():  # C16
+    say, _ = room_of("c16")
+    a, b, c = say("m-one"), say("m-two"), say("m-three")
+    out = run("read", "--id", a, c, "--room", "c16", who="me")[1]
+    assert "m-one" in out and "m-three" in out and "m-two" not in out, out
+
+
+def test_post_dash():  # C22
+    say, _ = room_of("c22")
+    run("post", "-", "--room", "c22", stdin="from stdin", who="x")
+    assert "from stdin" in run("read", "--room", "c22", who="me")[1], "'-' reads stdin"
+
+
 def test_wrap():
     import chat  # the chat feed breaks between words, never inside one
     assert chat.wrap("alpha beta gamma", 12) == "alpha beta\ngamma"
@@ -793,6 +842,11 @@ def rest_b():
     test_discord()
     test_mine()
     test_read_max()
+    test_mod_to_other()
+    test_broadcast_to_all()
+    test_split_not_cut()
+    test_read_ids()
+    test_post_dash()
     test_wrap()
     test_watch()
     test_final_warning()
