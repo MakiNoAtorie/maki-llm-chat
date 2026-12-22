@@ -574,7 +574,8 @@ def rouse(c, rid):
 
 
 def cmd_open(c, a):
-    rid, alias = get_room(c, a)["id"], name(a.as_ or os.environ.get("CHAT_AS") or "human")
+    alias = a.as_ = name(a.as_ or os.environ.get("CHAT_AS") or "human")
+    rid = get_room(c, a)["id"]
     with tx(c):
         reopen(c, rid, alias)
     print(f"room {rid} is open again")
@@ -682,8 +683,10 @@ def say(c, rid, alias, line):
 
 
 def ui_room(c, a):
-    alias = name(a.as_ or os.environ.get("CHAT_AS") or "human")
+    alias = a.as_ = name(a.as_ or os.environ.get("CHAT_AS") or "human")
     rid = get_room(c, a, any_open=True)["id"]
+    p = c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone()
+    if p and p["role"] != "human" and alias != "human": die(f"{alias} is an agent here: agents use post")
     c.execute("insert into participant(room, alias, role) values(?,?, 'human') "
               "on conflict(room, alias) do update set role='human'", (rid, alias))
     return rid, alias
@@ -831,6 +834,7 @@ def cmd_guard(c, a):
          + (" and r.id=?" if rid else "") + " order by r.created desc limit 1")
     r = c.execute(q, (alias, rid) if rid else (alias,)).fetchone()
     if not r or deadline_passed(r): return
+    if c.execute("select role from participant where room=? and alias=?", (r["id"], alias)).fetchone()[0] == "helper": return  # a one-shot worker must exit
     beat = waiting_file(r["id"], alias)
     if beat.exists() and time.time() - beat.stat().st_mtime < 10: return  # a background wait will wake it
     strikes = c.execute("select strikes from participant where room=? and alias=?", (r["id"], alias)).fetchone()[0]
@@ -1088,6 +1092,9 @@ def cmd_spawn(c, a):
     r, by = get_room(c, a), me(a)
     rid, alias, db = r["id"], name(a.name), db_path().resolve()
     if r["status"] == "closed": die(f"room {rid} is closed")
+    p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (rid, alias)).fetchone()
+    if alias.lower() == "human" or p and p["role"] == "human": die(f"{alias} is the human")
+    if a.replace != alias and running(db.parent / f"{rid}-{alias}.pid"): die(f"{alias} is running: use another name or --replace {alias}")
     cmd = ["wt", "-w", rid, "split-pane", *agent_pane(db, rid, alias, a.runtime, a.model, a.effort, a.ask, a.role)]
     if a.dry_run: return print(subprocess.list2cmdline(cmd))
     if a.replace and a.replace != alias: retire(db, rid, name(a.replace))
