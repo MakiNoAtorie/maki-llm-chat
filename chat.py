@@ -916,7 +916,7 @@ def raise_window(marker):
     def visit(h, _):
         buf = ctypes.create_unicode_buffer(256)
         u.GetWindowTextW(h, buf, 256)
-        if marker in buf.value: found.append(h)
+        if buf.value.startswith(marker): found.append(h)
         return True
 
     for _ in range(20):
@@ -980,10 +980,11 @@ def pane(db, rid, alias, line, runtime=None, model=None, part=""):
     p = db.parent / f"{rid}-{alias}{part}.ps1"
     p.write_text(f"$env:CHAT_DB={q(db)}; $env:CHAT_ROOM={q(rid)}; $env:CHAT_AS={q(alias)}\n"
                  + (label(alias, runtime, model) if runtime else "")
-                 + f"$PID | Set-Content {q(db.parent / f'{rid}-{alias}{part}.pid')}\n{line}\n",
+                 + f"$PID | Set-Content -LiteralPath {q(db.parent / f'{rid}-{alias}{part}.pid')}\n{line}\n",
                  encoding="utf-8-sig")  # BOM: PowerShell 5.1 reads BOM-less files as ANSI
-    return ["-d", str(db.parent.parent), "--title", f"{rid}: {alias}{part}", "--suppressApplicationTitle",
-            "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", str(p)]
+    esc = lambda s: str(s).replace(";", "\\;")  # wt splits its command line at ;
+    return ["-d", esc(db.parent.parent), "--title", f"{rid}: {alias}{part}", "--suppressApplicationTitle",
+            "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", esc(p)]
 
 
 def trust_folder(folder, runtime, home=None):
@@ -1004,7 +1005,8 @@ def trust_folder(folder, runtime, home=None):
     elif runtime == "codex":
         f = Path(os.environ.get("CODEX_HOME") or home / ".codex") / "config.toml"
         text = f.read_text(encoding="utf-8") if f.exists() else ""
-        section = "[projects.'" + str(Path(folder).resolve()).lower() + "']"
+        path = str(Path(folder).resolve()).lower()
+        section = f"[projects.{json.dumps(path, ensure_ascii=False)}]" if "'" in path else f"[projects.'{path}']"  # '...' cannot hold an apostrophe
         if section not in text:
             f.write_text(text.rstrip("\n") + f"\n\n{section}\ntrust_level = \"trusted\"\n", encoding="utf-8")
 
