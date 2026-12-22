@@ -125,6 +125,12 @@ def recipient(c, rid, t):
     return t if not p else "human" if p["role"] == "human" else p["alias"]
 
 
+def spelled(c, rid, s):
+    """The alias as the room spells it: 'Odin' and 'odin' share their files on Windows, so they must be one agent."""
+    p = c.execute("select alias from participant where room=? and lower(alias)=lower(?) order by alias=? desc", (rid, name(s), s)).fetchone()
+    return p["alias"] if p else s
+
+
 def unknown(c, rid, to):
     here = [p["alias"] for p in c.execute("select alias from participant where room=?", (rid,))]
     lost = [t for t in (to or "").split(",") if t and recipient(c, rid, t) not in (*here, "human", "@all")]
@@ -921,7 +927,7 @@ def cmd_substop(c, a):
     if not r or r["status"] == "closed": return
     try: head = Path(ev["agent_transcript_path"]).read_text(encoding="utf-8", errors="replace")[:20000]
     except (KeyError, TypeError, OSError): head = ""
-    m = re.search(r'You are \\?"([A-Za-z0-9][\w-]{0,39})\\?", a (?:subagent|read-only helper) of', head)  # set by brief
+    m = re.search(r'You are \\?"([A-Za-z0-9][\w-]{0,39})\\?", a (?:subagent of|read-only helper for)', head)  # set by brief
     if not m: return  # unbriefed side agents (e.g. prompt suggestions) posted fake approvals as LEAD-sub
     sub = m[1]
     last = c.execute("select * from message where room=? and author=? order by id desc limit 1", (rid, sub)).fetchone()
@@ -1071,7 +1077,8 @@ def agent_pane(db, rid, alias, runtime, model=None, effort=None, ask=False, role
 def options(db, rid, alias):
     """Saved launch options; None for an agent that never had a pane or was removed with kill or --replace."""
     f = db.parent / f"{rid}-{alias}.json"
-    o = json.loads(f.read_text()) if f.exists() else None
+    try: o = json.loads(f.read_text()) if f.exists() else None
+    except ValueError: return None  # cut short by a crash
     return None if o is None or o.get("retired") else o
 
 
@@ -1102,7 +1109,8 @@ def relaunch(db, rid, alias, dry_run=False):
 
 def cmd_restart(c, a):
     r, by = get_room(c, a), me(a)
-    if self_hit(db_path().resolve(), r["id"], a, name(a.name)): return
+    a.name = spelled(c, r["id"], a.name)
+    if self_hit(db_path().resolve(), r["id"], a, a.name): return
     msg = relaunch(db_path().resolve(), r["id"], a.name, a.dry_run)
     if a.dry_run: return print(msg)
     with tx(c):
@@ -1131,7 +1139,8 @@ def kill(db, rid, alias):
 def cmd_kill(c, a):
     r, by = get_room(c, a), me(a)
     db = db_path().resolve()
-    if self_hit(db, r["id"], a, name(a.name)): return
+    a.name = spelled(c, r["id"], a.name)
+    if self_hit(db, r["id"], a, a.name): return
     retire(db, r["id"], a.name)
     msg = kill(db, r["id"], a.name)
     with tx(c):
@@ -1152,7 +1161,8 @@ def cmd_run(c, a):
 
 def cmd_spawn(c, a):
     r, by = get_room(c, a), me(a)
-    rid, alias, db = r["id"], name(a.name), db_path().resolve()
+    rid, alias, db = r["id"], spelled(c, r["id"], a.name), db_path().resolve()
+    if a.replace: a.replace = spelled(c, rid, a.replace)
     if r["status"] == "closed": die(f"room {rid} is closed")
     p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (rid, alias)).fetchone()
     if alias.lower() == "human" or p and p["role"] == "human": die(f"{alias} is the human")

@@ -250,7 +250,7 @@ and launch options (new panes only).
 
 The human asked for a real timer: the moderator only checks when it wakes, and nothing checked the moderator.
 `chat watch` runs with no window for every launched room (`start_helpers`, also after `/improve` reopens one).
-Room quiet 5 min (`--quiet 300`): it posts to the moderator (or the leads, with no moderator). Still quiet 5 min
+Room quiet 10 min (`--quiet 600`): it posts to the moderator (or the leads, with no moderator). Still quiet 10 min
 after that: it posts to the human (the feed, and Discord when bridged), since a pane may have died. Then nothing
 until someone posts. It exits when the room closes or its deadline passes.
 

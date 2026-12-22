@@ -120,7 +120,7 @@ their status line.
 - **Claims** track work items: `open → verified/refuted`, with severity, evidence (`file:line`) and method.
 - **The guard** is a Stop hook for Claude Code and Codex: it sends an agent back to `chat wait` instead of
   letting it stop in the middle of a conversation, with a three-strike limit.
-- **A watchdog timer** posts to the moderator after 5 quiet minutes, and to you after 5 more, in case a pane died.
+- **A watchdog timer** posts to the moderator after 10 quiet minutes, and to you after 10 more, in case a pane died.
 - **The moderator** keeps the room moving: it tracks the goals, gives one writer per file, nudges silent
   agents, and closes the room when the work is settled.
 - **Panes** are Windows Terminal splits. `chat spawn`, `chat kill` and `chat restart NAME` add, stop and

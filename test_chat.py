@@ -708,6 +708,11 @@ def test_kill_and_retire():
         chat.relaunch(d / "chat.db", "ret", "hera")  # asked for by name: she is back
     finally: chat.wake, chat.subprocess.Popen = real
     assert got[-1][:4] == ["wt", "-w", "ret", "split-pane"] and chat.options(d / "chat.db", "ret", "hera"), got
+    out = run("restart", "Hera", "--dry-run", "--room", "ret", who="odin")[1]
+    assert "ret: hera" in out and "CHAT_AS='hera'" in (d / "ret-hera.ps1").read_text(encoding="utf-8-sig"), out
+    assert "ret: hera" in run("spawn", "claude", "HERA", "--replace", "Hera", "--dry-run", "--room", "ret", who="odin")[1]
+    (d / "ret-bad.json").write_text('{"runtime": "cl')
+    assert chat.options(d / "chat.db", "ret", "bad") is None
     before = (d / "ret-hera.json").read_text()
     assert run("spawn", "claude", "hera", "--model", "haiku", "--room", "ret", "--dry-run", who="odin")[0] == 0
     assert (d / "ret-hera.json").read_text() == before
@@ -843,6 +848,11 @@ def test_subagents():
     tr = Path(tempfile.mkdtemp()) / "a.jsonl"
     tr.write_text(json.dumps({"message": {"content": brief}}), encoding="utf-8")
     stop = lambda text: run("substop", who="odin", CHAT_ROOM="su", stdin=json.dumps({"last_assistant_message": text, "agent_transcript_path": str(tr)}))
+    check = tr.with_name("b.jsonl")
+    run("claim", "--title", "t", "--room", "su", who="odin")
+    check.write_text(json.dumps({"message": {"content": run("brief", "idun", "--claims", "C1", "--room", "su", who="odin")[1]}}), encoding="utf-8")
+    run("substop", who="odin", CHAT_ROOM="su", stdin=json.dumps({"last_assistant_message": "C1 CONFIRMED", "agent_transcript_path": str(check)}))
+    assert "idun\nC1 CONFIRMED" in run("read", "--all", "--room", "su", who="obs")[1]
     run("post", "started", "--room", "su", who="sif")
     stop("full result one")  # only a start note so far: the room still gets the result
     run("post", "my summary", "--kind", "verify", "--room", "su", who="sif")

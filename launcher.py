@@ -64,7 +64,8 @@ def resume(past, deadline=chat.timedelta(hours=8), dry_run=False):
         with chat.tx(c):  # closed first: reopen refuses a room that is still open, as after a closed window
             c.execute("update room set status='closed', deadline=case when deadline is null then null else ? end where id=?",
                       (chat.iso(chat.now() + deadline), rid))
-            chat.reopen(c, rid, "human")
+            human = c.execute("select alias from participant where room=? and role='human' order by alias='human' desc", (rid,)).fetchone()
+            chat.reopen(c, rid, human["alias"] if human else "human")
         chat.rouse(c, rid)
     chat.raise_window(f"{rid}: ")
     print(rid)

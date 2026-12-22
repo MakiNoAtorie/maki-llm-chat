@@ -107,10 +107,13 @@ def test_past_sessions():
             assert calls == ["rouse", "raise", "raise"], calls
             c.execute("update room set status='closed' where id=?", (old,))
             launcher.resume(got)
+            c.execute("update participant set alias='bob' where room=? and alias='human'", (new,))
+            launcher.chat.running = lambda f: None
+            launcher.resume(past[0])  # a room whose human has another alias
     finally:
         launcher.chat.rouse, launcher.chat.raise_window, launcher.chat.running = real
         os.environ.pop("CHAT_DB", None)
-    assert calls[3:] == ["rouse", "raise"], calls
+    assert calls[3:] == ["rouse", "raise"] * 2, calls
     r = c.execute("select * from room where id=?", (old,)).fetchone()
     assert r["status"] == "open" and not launcher.chat.deadline_passed(r)
     c.close()
