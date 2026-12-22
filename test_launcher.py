@@ -64,6 +64,49 @@ def test_two_folders():
     assert trusted[Path(folder).resolve().as_posix()]["hasTrustDialogAccepted"], trusted
 
 
+def test_past_sessions():
+    folder, other = tempfile.mkdtemp(), tempfile.mkdtemp()
+    with contextlib.redirect_stdout(io.StringIO()):
+        for _ in range(2): launcher.launch(items()[:1], folder, dry_run=True)
+    db = Path(folder).resolve() / ".llmchat" / "chat.db"
+    c = launcher.chat.connect(db)
+    new, old = [r[0] for r in c.execute("select id from room order by rowid desc")]
+    for rid in (old, new): launcher.chat.post(c, rid, "human", f"fix the\n{rid} " + "\u65e5" * 200)
+    c.execute("update message set ts='2026-01-02T03:04:05+00:00' where room=?", (old,))
+    launcher.chat.create_room(c, "no agents", rid="bare")
+    launcher.chat.post(c, "bare", "human", "nothing to relaunch")
+    (Path(other) / ".llmchat").mkdir()
+    (Path(other) / ".llmchat" / "chat.db").write_text("not a database, and long enough to be read as one" * 20)
+    past = launcher.past_sessions([folder, other, folder])
+    assert [x["room"] for x in past] == [new, old] and past[1]["said"].startswith(f"fix the {old}"), past
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        got = launcher.pick(items(), ["up", " ", "5", "\r"], past)
+        assert isinstance(launcher.pick(items(), ["\r"], past), list)  # enter on an agent still starts a new room
+    assert got["room"] == old and "Past sessions" in out.getvalue() and "2026-01-0" in out.getvalue(), got
+    assert launcher.cells("\u65e5") == 2 and launcher.clip("\u65e5" * 9, 5) == "\u65e5" * 2
+
+    calls, real = [], (launcher.chat.rouse, launcher.chat.raise_window, launcher.chat.running)
+    launcher.chat.rouse = lambda c, rid: calls.append("rouse")
+    launcher.chat.raise_window = lambda m: calls.append("raise")
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            launcher.resume(got)  # still marked open, but its agents are gone
+            assert calls == ["rouse", "raise"], calls
+            launcher.chat.running = lambda f: 1
+            launcher.resume(got)  # running: only its window comes forward
+            assert calls == ["rouse", "raise", "raise"], calls
+            c.execute("update room set status='closed' where id=?", (old,))
+            launcher.resume(got)
+    finally:
+        launcher.chat.rouse, launcher.chat.raise_window, launcher.chat.running = real
+        os.environ.pop("CHAT_DB", None)
+    assert calls[3:] == ["rouse", "raise"], calls
+    r = c.execute("select * from room where id=?", (old,)).fetchone()
+    assert r["status"] == "open" and not launcher.chat.deadline_passed(r)
+    c.close()
+
+
 def test_refused():
     mod = dict(launcher.DEFAULTS[-1])
     for chosen in ([mod], [items()[0], mod, dict(mod)]):

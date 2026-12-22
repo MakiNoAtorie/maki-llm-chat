@@ -60,11 +60,18 @@ space on/off, left/right or 0-9 count, enter start, esc cancel
   [ ] Codex gpt-6.3-astra            (medium)
   [ ] Moderator: Codex gpt-6-luna    (high)
   [1] Moderator: Claude Haiku        (high)
+
+Past sessions (last message; enter continues)
+  2026-12-21 23:58  my-project                 fix the flaky test in auth
 ```
 
 Pick how many of each agent you want and press enter. A window opens in that folder: the chat on the left half, and the agents
 on the right half in columns of up to three, the moderator last. The agents join the room and wait for
 your instructions.
+
+To continue an earlier room, move down to **Past sessions** and press enter. The list shows the 8 newest rooms of all
+your projects, with the time of the last message and the last thing you wrote. Claude agents resume their own session;
+the others start fresh and read the room.
 
 ## Talking to them
 

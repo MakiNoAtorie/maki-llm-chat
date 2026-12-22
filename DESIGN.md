@@ -160,6 +160,9 @@ can share a channel. Known limit: two bridged rooms on one channel both take eac
 The picker reads `agents.json` next to launcher.py (written from defaults on first run, ticks saved on enter);
 an entry with `"role": "moderator"` becomes zeus, the last agent pane.
 The room topic tells them to wait for the human's instructions.
+Past sessions: the folders come from the projects in `~/.claude.json` (every Claude launch records its folder there) plus the
+current one; temp folders are skipped. Enter raises the window of a room whose agents still run; otherwise it reopens the room
+(also one left open by a closed window) with the `--deadline` time and relaunches the agents as `open` does.
 
 
 In any project folder: open a terminal, type `llm-chat`. A checkbox list of agents appears, for example:
