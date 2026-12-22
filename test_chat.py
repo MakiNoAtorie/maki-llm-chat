@@ -477,6 +477,14 @@ def test_to_all():
     assert wake()[0] == 2, "an agent really called all gets its own posts"
 
 
+def test_close_text_mine():  # --mine filters the wake only: the last batch is printed
+    say, wake = room_of("bye")
+    run("join", "--role", "moderator", "--room", "bye", who="mo")
+    run("close", "all done, see report", "--room", "bye", who="mo")
+    rc, out = wake()
+    assert rc == 4 and "all done, see report" in out, (rc, out)
+
+
 def test_wrap():
     import chat  # the chat feed breaks between words, never inside one
     assert chat.wrap("alpha beta gamma", 12) == "alpha beta\ngamma"
@@ -896,6 +904,7 @@ def rest_b():
     test_all_beats_to()
     test_human_alias_to()
     test_to_all()
+    test_close_text_mine()
     test_wrap()
     test_watch()
     test_final_warning()

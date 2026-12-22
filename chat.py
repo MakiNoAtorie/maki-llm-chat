@@ -372,7 +372,8 @@ def _wait(c, rid, alias, timeout, mine, beat):
         except OSError: pass  # another wait of this alias is deleting it
         r = c.execute("select * from room where id=?", (rid,)).fetchone()
         msgs = unread(c, rid, alias)
-        if mine and not any(pings(alias, m, mods) for m in msgs):
+        over = r["status"] == "closed" or deadline_passed(r)  # the last batch is printed whoever it addresses
+        if mine and not over and not any(pings(alias, m, mods) for m in msgs):
             msgs = []  # --mine filters the wake, not the delivery: on a ping, deliver everything unread
         if msgs:  # idle polls stay read-only
             with tx(c):  # read again under the lock: a second wait of this alias must not print them too
