@@ -324,6 +324,11 @@ def cmd_wait(c, a):
     return wait_loop(c, rid, alias, a.timeout, a.mine)
 
 
+def bosses(c, rid):
+    """Aliases whose every post wakes everyone; the human may use another alias than 'human'."""
+    return {p[0] for p in c.execute("select alias from participant where room=? and role in ('moderator', 'human')", (rid,))}
+
+
 def pings(alias, m, mods=()):
     """Does this message address alias? --to list, from human or a moderator, or '@alias'/'alias:' mention in the body."""
     if m["author"] == "human" or m["author"] in mods or m["kind"] == "plan" or alias in (m["recipients"] or "").split(","): return True
@@ -343,8 +348,8 @@ def wait_loop(c, rid, alias, timeout, mine=False):
 
 def _wait(c, rid, alias, timeout, mine, beat):
     end = time.monotonic() + (timeout if timeout > 0 else float("inf"))
-    mods = {p[0] for p in c.execute("select alias from participant where room=? and role='moderator'", (rid,))}
     while True:
+        mods = bosses(c, rid)  # read again each time: a moderator can join during the wait
         beat.touch()  # heartbeat: guard lets an agent with a live wait go idle
         r = c.execute("select * from room where id=?", (rid,)).fetchone()
         msgs = unread(c, rid, alias)
@@ -470,9 +475,11 @@ def close(c, rid, alias, text, force):
     role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
     if role not in ("moderator", "human"): die("only a moderator or the human can close")
     if role == "moderator" and not force:  # a reopened room was closed again before its moderator read why
-        if new := [m["id"] for m in unread(c, rid, alias) if m["author"] == "human"]:
+        humans = {"human", *(p[0] for p in c.execute("select alias from participant where room=? and role='human'", (rid,)))}
+        if new := [m["id"] for m in unread(c, rid, alias) if m["author"] in humans]:
             die(f"the human posted #{new[-1]} and you have not read it: run read first")
-        last = c.execute("select id, kind from message where room=? and author='human' order by id desc limit 1", (rid,)).fetchone()
+        last = c.execute("select id, kind from message where room=? and (author='human' or author in"
+                         " (select alias from participant where room=? and role='human')) order by id desc limit 1", (rid, rid)).fetchone()
         if last and last["kind"] == "plan" and not c.execute(
                 "select 1 from message m join participant p on p.room=m.room and p.alias=m.author"
                 " where m.room=? and m.id>? and p.role='lead'", (rid, last["id"])).fetchone():
@@ -827,7 +834,7 @@ def cmd_guard(c, a):
     if strikes >= MAX_STRIKES:
         return reset(c, r["id"], alias)
     c.execute("update participant set strikes=strikes+1 where room=? and alias=?", (r["id"], alias))
-    mods = {p[0] for p in c.execute("select alias from participant where room=? and role='moderator'", (r["id"],))}
+    mods = bosses(c, r["id"])
     n = sum(pings(alias, m, mods) for m in unread(c, r["id"], alias))  # traffic not for you waits for your next wait
     reason = (f"Chat room {r['id']} is open and {n} unread message(s) address you: run {CMD} read --as {alias} --room {r['id']}, "
               f"then reply." if n else f"Chat room {r['id']} is still open: run {CMD} wait --as {alias} --room {r['id']} and keep going until it is "
