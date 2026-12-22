@@ -525,16 +525,38 @@ Improve llm-chat itself ({root}), based on what slowed you down in this room.
     return wake
 
 
+def outside(db, *args):
+    """Run `chat.py ARGS` outside this pane's process tree: taskkill /T on the pane would take the relaunch with it.
+    The process in between exits at once, which leaves the new one without a living parent."""
+    env = {k: v for k, v in os.environ.items() if k != "CHAT_AS"} | {"CHAT_DB": str(db)}
+    code = ("import subprocess, sys; log = open(sys.argv[1], 'a'); "
+            "subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=0x08000200)")  # no window, own group
+    subprocess.run([sys.executable, "-c", code, str(db.parent / "relaunch.log"), sys.executable, str(HERE), *args], env=env,
+                   check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def self_hit(db, rid, a, target):
+    """A command that stops the caller's own pane is handed over to a process outside it."""
+    if target != os.environ.get("CHAT_AS") or getattr(a, "dry_run", False): return False
+    outside(db, *a.argv, "--as", me(a), "--room", rid)
+    print("this stops your own pane: done from outside in a moment")
+    return True
+
+
 def wake(c, rid, aliases):
     """Relaunch the agents of a reopened room in a new tab of its window, laid out like a fresh launch."""
     db = db_path().resolve()
     live = [x for x in aliases if options(db, rid, x) is not None]
     if not live: return
-    roles = dict(c.execute("select alias, role from participant where room=?", (rid,)).fetchall())
-    for x in live: kill(db, rid, x)
+    roles = dict(c.execute("select alias, role from participant where room=? order by rowid", (rid,)).fetchall())
+    human = next((x for x, role in roles.items() if role == "human"), "human")
+    if os.environ.get("CHAT_AS") in (*live, human):
+        outside(db, "wake", *live, "--room", rid)
+        return print(f"relaunching {', '.join(live)} in a new tab")
+    for x in (*live, human, f"{human}-input"): kill(db, rid, x)  # the new tab has its own chat: two input boxes would share one draft
     agents = [dict(alias=x) for x in live if roles[x] != "moderator"] or [dict(alias=x) for x in live]
     mod = next((dict(alias=x) for x in live if roles[x] == "moderator" and dict(alias=x) not in agents), None)
-    subprocess.Popen(window_cmd(db, rid, agents, mod, ap=lambda x: resume_pane(db, rid, x["alias"])))
+    subprocess.Popen(window_cmd(db, rid, agents, mod, me=human, ap=lambda x: resume_pane(db, rid, x["alias"])))
     start_helpers(db, rid)  # both stopped when the room closed
     print(f"relaunched {', '.join(live)} in a new tab")
 
@@ -589,6 +611,9 @@ def cmd_open(c, a):
         reopen(c, rid, alias)
     print(f"room {rid} is open again")
     rouse(c, rid)
+
+
+def cmd_wake(c, a): wake(c, get_room(c, a)["id"], a.names)
 
 
 def cmd_improve(c, a):
@@ -1054,7 +1079,8 @@ def relaunch(db, rid, alias, dry_run=False):
 
 def cmd_restart(c, a):
     r, by = get_room(c, a), me(a)
-    msg = relaunch(db_path().resolve(), r["id"], name(a.name), a.dry_run)
+    if self_hit(db_path().resolve(), r["id"], a, name(a.name)): return
+    msg = relaunch(db_path().resolve(), r["id"], a.name, a.dry_run)
     if a.dry_run: return print(msg)
     with tx(c):
         post(c, r["id"], by, msg)
@@ -1082,7 +1108,8 @@ def kill(db, rid, alias):
 def cmd_kill(c, a):
     r, by = get_room(c, a), me(a)
     db = db_path().resolve()
-    retire(db, r["id"], name(a.name))
+    if self_hit(db, r["id"], a, name(a.name)): return
+    retire(db, r["id"], a.name)
     msg = kill(db, r["id"], a.name)
     with tx(c):
         post(c, r["id"], by, msg)
@@ -1107,6 +1134,7 @@ def cmd_spawn(c, a):
     p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (rid, alias)).fetchone()
     if alias.lower() == "human" or p and p["role"] == "human": die(f"{alias} is the human")
     if a.replace != alias and running(db.parent / f"{rid}-{alias}.pid"): die(f"{alias} is running: use another name or --replace {alias}")
+    if a.replace and self_hit(db, rid, a, a.replace): return
     cmd = ["wt", "-w", rid, "split-pane", *agent_pane(db, rid, alias, a.runtime, a.model, a.effort, a.ask, a.role, a.dry_run)]
     if a.dry_run: return print(subprocess.list2cmdline(cmd))
     if a.replace and a.replace != alias: retire(db, rid, name(a.replace))
@@ -1253,6 +1281,7 @@ def main(argv=None):
     add("open", help="human: reopen a closed room; agents still running keep their context, the others are resumed")
     add("improve", help="start self-improvement mode; reopens a closed room and relaunches its agents",
         description="Moderator or human: post the self-improvement plan; a closed room is reopened for 2 hours and its agents relaunched.")
+    add("wake", help="internal: relaunch these agents in a new tab").add_argument("names", nargs="+")
     p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
     add("export")
     p = add("ui"); p.add_argument("--feed", action="store_true", help="messages only; the input pane types")
@@ -1289,6 +1318,7 @@ def main(argv=None):
     except SystemExit as e:
         sys.exit(64 if e.code == 2 else e.code)  # 2 means "wait timed out", keep usage errors apart
 
+    a.argv = sys.argv[1:] if argv is None else argv
     if a.cmd in ("guard", "substop"):
         try:
             return globals()["cmd_" + a.cmd](None, a)
