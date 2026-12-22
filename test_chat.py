@@ -398,6 +398,8 @@ def test_mod_to_other():  # C5
     say("for x", "--to", "x", who="mo")
     say("end summary", "--to", "human", who="mo")
     assert wake()[0] == 2, "a moderator post --to someone else must not wake"
+    say("@Dev: is this ok?", who="mo")
+    assert wake()[0] == 0, "a broadcast that mentions the human still wakes everyone"
     say("for me", "--to", "me", who="mo")
     assert wake()[0] == 0
     say("for all", who="mo")
@@ -430,6 +432,30 @@ def test_post_dash():  # C22
     say, _ = room_of("c22")
     run("post", "-", "--room", "c22", stdin="from stdin", who="x")
     assert "from stdin" in run("read", "--room", "c22", who="me")[1], "'-' reads stdin"
+
+
+def test_name_with_to():  # C15
+    say, wake = room_of("c15")
+    run("join", "--room", "c15", who="x")
+    say("ask me about it", "--to", "x")
+    assert wake()[0] == 2, "a bare name in a post --to someone else must not wake"
+    say("x: go. me: wait", "--to", "x")
+    assert wake()[0] == 0, "'name:' wakes past --to"
+    say("cc @me", "--to", "x")
+    assert wake()[0] == 0, "@name wakes past --to"
+    say("@all stop", "--to", "x")
+    assert wake()[0] == 0, "@all wakes past --to"
+
+
+def test_all_beats_to():  # loki #456: recipients must not narrow @all, and naming the human adds one
+    say, wake = room_of("all456")
+    run("join", "--role", "moderator", "--room", "all456", who="mo")
+    run("join", "--room", "all456", who="x")
+    say("@all stop", "--to", "x")
+    assert wake()[0] == 0, "@all wakes past --to"
+    for body in ("ready, @Dev. Leads: stop", "@all: @Dev wants nothing running"):
+        say(body, who="mo")
+        assert wake()[0] == 0, f"a broadcast naming the human still wakes the leads: {body!r}"
 
 
 def test_wrap():
@@ -847,6 +873,8 @@ def rest_b():
     test_split_not_cut()
     test_read_ids()
     test_post_dash()
+    test_name_with_to()
+    test_all_beats_to()
     test_wrap()
     test_watch()
     test_final_warning()

@@ -228,6 +228,7 @@ They skim the room. @{HUMAN_NAMES} in a post (or --to human) highlights it for t
   Never for acks, plans, progress, claims or talk between agents: there write {HUMAN_NAMES} without the @.
 - Before you tell the human that work is ready to try: every review is in and no job of any agent still runs.
 - A decision the human gives only in your own window is not visible to the others: ask them to post it in the room.
+  A relayed approval is not an approval.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
 - read [--max N | --all | --id N [N ...]]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads those). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]; without "text" it reads stdin (use that for multiline text: PowerShell 5.1 splits quoted args)
@@ -238,7 +239,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   done. status lists held files: never edit a file someone else holds.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
-  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you', '@all', any human post and, in posts
+  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you', 'you:', '@all', any human post and, in posts
   without --to, your name, a [plan] or a moderator. So use --to for one agent and @all when everyone must act. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
 - Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.
@@ -339,15 +340,15 @@ def bosses(c, rid):
 
 
 def pings(alias, m, mods=()):
-    """Does this message address alias? Human posts always do. With --to: only that list and '@alias'. Without: moderator
-    posts, plans, '@all'/'everyone:' and any mention of the name (needing '@' there once left a whole room asleep)."""
-    if m["author"] == "human": return True
-    at = "@"
-    if m["recipients"]:
-        if alias in m["recipients"].split(","): return True
-    elif m["author"] in mods or m["kind"] == "plan" or TO_ALL.search(m["body"]): return True
-    else: at = "@?"
-    return bool(re.search(rf"(?<![\w@]){at}{re.escape(alias)}(?![\w-])", m["body"], re.I))
+    """Does this message address alias? Human posts and '@all'/'everyone:' always do. With --to: that list, '@alias' and
+    'alias:'. Without: moderator posts, plans and any mention of the name (needing '@' once left a whole room asleep)."""
+    body, to = m["body"], (m["recipients"] or "").split(",")
+    if m["author"] == "human" or alias in to or TO_ALL.search(body): return True
+    # post() adds human to the list on an @Dev mention: such a post is still a broadcast
+    broadcast = to == [""] or (to == ["human"] and AT_HUMAN.search(body))
+    if broadcast and (m["author"] in mods or m["kind"] == "plan"): return True
+    n = re.escape(alias)
+    return bool(re.search(rf"(?<![\w@])@?{n}(?![\w-])" if broadcast else rf"(?<![\w@])(?:@{n}(?![\w-])|{n}:)", body, re.I))
 
 
 def waiting_file(rid, alias): return db_path().parent / f"{rid}-{alias}.waiting"
