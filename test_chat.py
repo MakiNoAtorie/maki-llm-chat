@@ -265,6 +265,7 @@ def test_final_warning():
     def send(*args, who="ann"):
         return run("post", "--room", room, *args, who=who)
 
+    for who in ("eve", "bob"): run("join", "--room", room, who=who)
     send("general")
     send("other", "--to", "bobby")
     assert "unread" not in send("first", "--kind", "final", who="bob")[1]
@@ -577,6 +578,203 @@ def test_planner():
     assert run("wait", "--mine", "--timeout", "1", "--room", "plan", who="bob")[0] == 0  # a plan wakes every lead
 
 
+def agent_files(room, *aliases, pid="", **o):
+    d = Path(ENV["CHAT_DB"]).parent
+    for x in aliases:
+        (d / f"{room}-{x}.json").write_text(json.dumps(dict(runtime="claude", session="s-" + x, **o)))
+        if pid: (d / f"{room}-{x}.pid").write_text(str(pid))
+    return d
+
+
+def test_kill_and_retire():
+    import chat
+    run("init", "ret", "--id", "ret")
+    for x in ("odin", "hera"): run("join", "--room", "ret", who=x)
+    dummy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    d = agent_files("ret", "odin", "hera", pid=dummy.pid)
+    os.utime(d / "ret-hera.pid", (0, 0))  # written before that process started: the number was reused
+    assert "was not running" in run("kill", "hera", "--room", "ret", who="odin")[1] and dummy.poll() is None
+    assert "stopped odin" in chat.kill(d / "chat.db", "ret", "odin") and dummy.wait(10)
+    (d / "ret-odin.pid").write_text("")
+    assert chat.running(d / "ret-odin.pid") is None
+    c, got, real = chat.connect(), [], (chat.wake, chat.subprocess.Popen)
+    try:
+        chat.wake = lambda c, rid, who: got.extend(who)
+        chat.rouse(c, "ret")
+        assert got == ["odin"], got  # hera was removed: she stays away
+        chat.subprocess.Popen = lambda cmd, **kw: got.append(cmd)
+        chat.relaunch(d / "chat.db", "ret", "hera")  # asked for by name: she is back
+    finally: chat.wake, chat.subprocess.Popen = real
+    assert got[-1][:4] == ["wt", "-w", "ret", "split-pane"] and chat.options(d / "chat.db", "ret", "hera"), got
+    before = (d / "ret-hera.json").read_text()
+    assert run("spawn", "claude", "hera", "--model", "haiku", "--room", "ret", "--dry-run", who="odin")[0] == 0
+    assert (d / "ret-hera.json").read_text() == before
+
+
+def test_recipients():
+    run("init", "to", "--id", "to")
+    for x in ("odin", "hera"): run("join", "--room", "to", who=x)
+    rc, out = run("post", "please", "--to", "Odin", "--room", "to", who="hera")
+    assert rc == 0 and "warning" not in out and "hera -> odin" in run("wait", "--mine", "--timeout", "1", "--room", "to", who="odin")[1], out
+    run("post", "@Odin look", "--room", "to", who="hera")
+    assert run("wait", "--mine", "--timeout", "1", "--room", "to", who="odin")[0] == 0
+    rc, out = run("post", "please", "--to", "odni,Dev", "--room", "to", who="hera")
+    assert rc == 0 and "nobody here is called odni," in out and "odin" in out, out
+
+
+def test_waits():
+    run("init", "wa", "--id", "wa")
+    for x in ("odin", "hera"): run("join", "--room", "wa", who=x)
+    w = spawn("wait", "--mine", "--timeout", "20", "--room", "wa", who="odin")
+    time.sleep(1.5)
+    run("join", "--role", "moderator", "--room", "wa", who="zeus")
+    run("post", "no name in this", "--room", "wa", who="zeus")
+    assert w.wait(30) == 0  # the moderator joined after the wait began
+    assert run("send", stdin="hello all", who="bob", CHAT_ROOM="wa")[0] == 0
+    assert run("wait", "--mine", "--timeout", "1", "--room", "wa", who="odin")[0] == 0  # the human as bob
+    assert "have not read" in run("close", "--room", "wa", who="zeus")[1]
+    run("read", "--room", "wa", who="hera")
+    ws = [spawn("wait", "--timeout", "4", "--room", "wa", who="hera") for _ in range(4)]
+    time.sleep(1.5)
+    run("post", "only once", "--room", "wa", who="odin")
+    out = "".join(p.communicate(timeout=30)[0] for p in ws)
+    assert out.count("only once") == 1 and "Traceback" not in out, out
+
+
+def test_deadline():
+    import chat
+    run("init", "dl", "--id", "dl"); run("join", "--room", "dl", who="odin")
+    c = chat.connect()
+    past = lambda: c.execute("update room set deadline=? where id='dl'", (chat.iso(chat.now() - chat.timedelta(minutes=1)),))
+    past()
+    assert "/open to continue" in run("send", stdin="hello", who="human", CHAT_ROOM="dl")[1]
+    run("send", stdin="/improve", who="human", CHAT_ROOM="dl")
+    assert run("wait", "--timeout", "1", "--room", "dl", who="odin")[0] == 0
+    past()
+    assert "is open again" in run("open", cwd=tempfile.mkdtemp(), CHAT_DB=ENV["CHAT_DB"])[1]  # plain terminal: no --room, no alias
+
+
+def test_identity():
+    import chat, swarm
+    run("init", "id", "--id", "id"); run("join", "--room", "id", who="odin")
+    assert "agent here" in run("send", stdin="hi", who="odin", CHAT_ROOM="id")[1]
+    assert "only a moderator" in run("close", "--room", "id", who="odin")[1]
+    c = chat.connect()
+    for taken in ("odin", "Odin", "human"):
+        try: swarm.run(c, "id", "odin", "claude", taken, "x")
+        except SystemExit: continue
+        raise AssertionError(taken)
+    d = agent_files("id", "thor", pid=os.getpid())
+    assert "is running" in run("spawn", "claude", "thor", "--dry-run", "--room", "id", who="odin")[1]
+    (d / "id-thor.pid").unlink()
+    assert '"block"' in run("guard", who="odin", stdin="{}", CHAT_ROOM="id")[1]
+    chat.ensure(c, "id", "w1", "helper", "codex")
+    assert run("guard", who="w1", stdin="{}", CHAT_ROOM="id") == (0, "")
+    run("post", "--kind", "split", "I own src/a.py, main.c and App.svelte, i.e. all", "--room", "id", who="odin")
+    out = run("post", "--kind", "split", r"I own .\src\A.py, main.c", "--room", "id", who="hera")[1]
+    assert "main.c, src/a.py also held by odin" in out, out
+    assert "held files: odin src/a.py, main.c, App.svelte" in run("status", "--room", "id", who="odin")[1]
+
+
+def test_panes():
+    import chat, tomllib
+    home = Path(tempfile.mkdtemp())
+    odd = home / "it's [old]; x"
+    (odd / ".llmchat").mkdir(parents=True)
+    os.environ["CODEX_HOME"] = str(home)
+    for _ in range(2): chat.trust_folder(odd, "codex", home)
+    chat.trust_folder(home, "codex", home)
+    cfg = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))["projects"]
+    assert set(cfg) == {str(odd.resolve()).lower(), str(home.resolve()).lower()}, cfg
+    args = chat.pane(odd / ".llmchat" / "chat.db", "r", "x", "exit")
+    assert "\\; x" in args[1] and "\\; x" in args[-1], args
+    ps1 = args[-1].replace("\\;", ";")
+    p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1], capture_output=True, text=True)
+    assert (odd / ".llmchat" / "r-x.pid").read_text().strip().isdigit(), p.stderr
+
+
+def test_outside():
+    import chat
+    run("init", "out", "--id", "out")
+    for x in ("odin", "hera"): run("join", "--room", "out", who=x)
+    d = agent_files("out", "odin", "hera")
+    # a stand-in pane hands work over, then is killed with its whole tree: the work goes on
+    code = f"import sys, time; sys.path.insert(0, {str(Path(CHAT).parent)!r}); import chat; from pathlib import Path; " \
+           f"chat.outside(Path({ENV['CHAT_DB']!r}), 'wait', '--as', 'odin', '--timeout', '30', '--room', 'out'); print('over', flush=True); time.sleep(60)"
+    pane = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, env=dict(ENV, CHAT_AS="odin"))
+    assert pane.stdout.readline().strip() == "over"
+    subprocess.run(["taskkill", "/PID", str(pane.pid), "/T", "/F"], capture_output=True, check=True)
+    mid = int(run("post", "still there?", "--room", "out", who="hera")[1])
+    c = chat.connect()
+    for _ in range(100):
+        if c.execute("select cursor from participant where room='out' and alias='odin'").fetchone()[0] >= mid: break
+        time.sleep(0.1)
+    else: raise AssertionError((d / "relaunch.log").read_text())
+    calls, real = [], (chat.outside, chat.subprocess.Popen, chat.start_helpers)
+    try:
+        chat.outside = lambda db, *a: calls.append(a)
+        chat.subprocess.Popen = lambda cmd, **kw: calls.append(cmd)
+        chat.start_helpers = lambda *a: None
+        with contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO())):
+            for me_ in ("hera", "human"):
+                os.environ["CHAT_AS"] = me_
+                chat.wake(c, "out", ["odin", "hera"])
+            os.environ["CHAT_AS"] = "hera"
+            chat.main(["restart", "hera", "--room", "out"])
+            os.environ.pop("CHAT_AS")
+            chat.wake(c, "out", ["odin", "hera"])
+    finally:
+        chat.outside, chat.subprocess.Popen, chat.start_helpers = real
+        os.environ.pop("CHAT_AS", None)
+    assert calls[0] == calls[1] == ("wake", "odin", "hera", "--room", "out"), calls
+    assert calls[2] == ("restart", "hera", "--room", "out", "--as", "hera", "--room", "out"), calls
+    assert calls[3][0] == "wt" and "out: human-input" in calls[3], calls
+
+
+def test_subagents():
+    run("init", "su", "--id", "su")
+    rules = run("join", "--room", "su", who="odin")[1]
+    assert "full result to you, and a summary in the" in rules and "NAME is a new alias" in rules, rules
+    for taken in ("odin", "Odin", "human"): assert "is taken" in run("brief", taken, "--task", "t", "--room", "su", who="odin")[1]
+    brief = run("brief", "sif", "--task", "t", "--room", "su", who="odin")[1]
+    assert "--kind verify \"summary\"" in brief and "full result to odin" in brief, brief
+    tr = Path(tempfile.mkdtemp()) / "a.jsonl"
+    tr.write_text(json.dumps({"message": {"content": brief}}), encoding="utf-8")
+    stop = lambda text: run("substop", who="odin", CHAT_ROOM="su", stdin=json.dumps({"last_assistant_message": text, "agent_transcript_path": str(tr)}))
+    run("post", "started", "--room", "su", who="sif")
+    stop("full result one")  # only a start note so far: the room still gets the result
+    run("post", "my summary", "--kind", "verify", "--room", "su", who="sif")
+    stop("full result two")  # its summary is there: no echo
+    out = run("read", "--all", "--room", "su", who="obs")[1]
+    assert "full result one" in out and "my summary" in out and "full result two" not in out, out
+
+
+def test_discord_old_room():
+    import chat, discord_bridge as db, urllib.error
+    run("init", "old-discord", "--id", "old-discord")
+    c, sent = chat.connect(), []
+    for t in ("ancient", "recent", "refused", "after"): run("post", t, "--room", "old-discord", who="odin")
+    c.execute("update message set ts='2026-01-01T00:00:00+00:00' where room='old-discord' and body='ancient'")
+
+    def fake(method, url, body=None, headers=None):
+        if "refused" in body["content"]: raise urllib.error.HTTPError(url, 400, "Bad Request", {}, None)
+        sent.append(body)
+    db.http = fake
+    cfg = dict(webhook_url="https://hook", inbound=False)
+    with contextlib.redirect_stdout(io.StringIO()):
+        for _ in range(2): db.sync(c, "old-discord", cfg)
+    assert [b["content"].split("\n")[1] for b in sent] == ["recent", "after"], sent
+    assert "discord" not in sent[0]["username"].lower(), sent
+
+
+def fixes():
+    os.environ.update(ENV); os.environ.pop("CHAT_AS", None); os.environ.pop("CHAT_ROOM", None)
+    for f in (test_kill_and_retire, test_recipients, test_waits, test_deadline, test_identity, test_panes, test_outside,
+              test_subagents, test_discord_old_room):
+        f()
+    print("ok")
+
+
 def rest_a():
     test_concurrent()
     test_resolution()
@@ -605,5 +803,5 @@ def rest_b():
 if __name__ == "__main__":
     if len(sys.argv) > 1: sys.exit(globals()[sys.argv[1]]())
     # each part has its own temporary database, so they run at the same time
-    ps = [subprocess.Popen([sys.executable, __file__, part]) for part in ("main", "rest_a", "rest_b")]
+    ps = [subprocess.Popen([sys.executable, __file__, part]) for part in ("main", "rest_a", "rest_b", "fixes")]
     sys.exit(any([p.wait() for p in ps]))

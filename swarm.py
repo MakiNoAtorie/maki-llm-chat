@@ -17,6 +17,8 @@ def run(c, rid, parent, runtime, alias, task, model=None):
     r = c.execute("select * from room where id=?", (rid,)).fetchone()
     if not r: chat.die(f"no room {rid}")
     db = chat.db_path()
+    p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (rid, alias)).fetchone()
+    if p and p["role"] != "helper" or chat.running(db.parent / f"{rid}-{alias}.pid"): chat.die(f"{alias} is taken: give the worker another name")
     chat.ensure(c, rid, alias, "helper", runtime, parent)
     brief = db.parent / f"{rid}-{alias}.task.md"
     brief.write_text(f"""You are "{alias}", a headless worker for {parent} in chat room "{rid}": {r['topic']}

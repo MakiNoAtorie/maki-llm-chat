@@ -61,7 +61,7 @@ def setup(saved=None, ask=input, secret=getpass.getpass):
         nonlocal ok
         try:
             return http(method, url, headers=headers)
-        except (urllib.error.URLError, OSError) as e:
+        except (urllib.error.URLError, OSError, ValueError) as e:  # ValueError: not a URL
             ok = False; print(f"  {what}: FAILED ({e})")
     if cfg["webhook_url"] and (w := check("webhook", "GET", cfg["webhook_url"])):
         cfg["channel_id"] = cfg["channel_id"] or w.get("channel_id", "")
@@ -100,12 +100,19 @@ def sync(c, rid, cfg):
                     mine.add(chat.post(c, rid, "human", to[2] if to else text, to=to[1] if to else None))
         st["after"] = got[-1]["id"] if got else st.get("after", "0")
         sf.write_text(json.dumps(st))
-    chat.ensure(c, rid, "discord", "helper")
+    if not c.execute("select 1 from participant where room=? and alias='discord'", (rid,)).fetchone():
+        chat.ensure(c, rid, "discord", "helper")  # a room from before the bridge: do not replay its history
+        c.execute("update participant set cursor=coalesce((select max(id) from message where room=? and ts<?), 0) where room=? and alias='discord'",
+                  (rid, chat.iso(chat.now() - chat.timedelta(minutes=10)), rid))
     for m in chat.unread(c, rid, "discord"):
         if cfg["webhook_url"] and m["id"] not in mine:
             head = f"[{m['kind']}]" + (f" -> {m['recipients']}" if m["recipients"] else "") + (f" re #{m['re']}" if m["re"] else "")
             # the room in the name: several rooms can share one channel
-            http("POST", cfg["webhook_url"], {"username": f"{m['author']} ({rid})"[:80], "content": f"#{m['id']} {head}\n{m['body']}"[:LIMIT],
+            who = re.sub("(?i)clyde", "c1yde", re.sub("(?i)discord", "d1scord", f"{m['author']} ({rid})"))[:80]  # Discord refuses both words
+            try: http("POST", cfg["webhook_url"], {"username": who, "content": f"#{m['id']} {head}\n{m['body']}"[:LIMIT],
                                               "allowed_mentions": {"parse": []}})
+            except urllib.error.HTTPError as e:
+                if e.code != 400: raise
+                print(f"discord refused #{m['id']}, skipped: {e}", flush=True)  # it would be refused forever
         c.execute("update participant set cursor=? where room=? and alias='discord'", (m["id"], rid))
 

@@ -17,7 +17,7 @@ OPEN = ("open", "disputed")
 MAX_STRIKES = 3
 RUNTIMES = ["claude", "codex", "opencode"]
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
-FILE = re.compile(r"(?<![\w/.\\-])[\w/.\\-]*\w\.[A-Za-z][A-Za-z0-9]{1,4}(?!\w)")
+FILE = re.compile(r"(?<![\w/.\\-])[\w/.\\-]*\w\.(?:[A-Za-z][A-Za-z0-9]{1,9}|[chdmrCHR])(?!\w)")  # one letter: not e.g. or i.e.
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 
 SCHEMA = """
@@ -117,10 +117,23 @@ def ensure(c, rid, alias, role="lead", runtime=None, parent=None):
 def reset(c, rid, alias): c.execute("update participant set strikes=0 where room=? and alias=?", (rid, alias))
 
 
+def recipient(c, rid, t):
+    """The alias as it is spelled in the room; whoever has the human role is addressed as human."""
+    if t.lower() in (HUMAN_NAMES.lower(), "human"): return "human"
+    p = c.execute("select alias, role from participant where room=? and lower(alias)=lower(?) order by alias=? desc", (rid, t, t)).fetchone()
+    return t if not p else "human" if p["role"] == "human" else p["alias"]
+
+
+def unknown(c, rid, to):
+    here = [p["alias"] for p in c.execute("select alias from participant where room=?", (rid,))]
+    lost = [t for t in (to or "").split(",") if t and recipient(c, rid, t) not in (*here, "human")]
+    return f"warning: nobody here is called {', '.join(lost)}, so this wakes nobody by that name. Here: {', '.join(here)}" if lost else ""
+
+
 def post(c, rid, author, body, kind="note", to=None, re_=None, claim=None):
     if c.execute("select status from room where id=?", (rid,)).fetchone()[0] == "closed": die(f"room {rid} is closed")
     ensure(c, rid, author)
-    if to: to = ",".join(dict.fromkeys("human" if t.lower() in (HUMAN_NAMES.lower(), "human") else t for t in to.split(",")))
+    if to: to = ",".join(dict.fromkeys(recipient(c, rid, t) for t in to.split(",")))
     if author != "human" and AT_HUMAN.search(body) and "human" not in (to or "").split(","): to = f"{to},human" if to else "human"
     cur = c.execute("insert into message(room, ts, author, recipients, kind, re, claim, body) values(?,?,?,?,?,?,?,?)",
                     (rid, iso(now()), author, to, kind, re_, claim, body))
@@ -225,9 +238,11 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   your turn; you cost nothing while idle and are woken when it returns.
 - Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.
 - Spare time: challenge agreed claims.
-- Your own subagents (Agent/Task tool, Codex sub-agents) cannot see the room. Before you start one, run
-  brief NAME --task "T" (or --claims C1,C2 for a read-only check) and put its output at the top of the subagent's
-  prompt: it then posts in the room as NAME. Give each subagent its own name. run claude|codex|opencode NAME --task T: headless worker,
+- When the human asks for subagents, start real ones (Agent/Task tool, Codex sub-agents). They cannot see the room, so for EACH one
+  first run brief NAME --task "T" (or --claims C1,C2 for a read-only check) and put its output at the top of its prompt.
+  NAME is a new alias that nobody here has. Every subagent ends with two reports: its full result to you, and a summary in the
+  room as NAME. When it returns, check that its summary is there; if not, post it for it: post --as NAME --kind verify "summary".
+  Do not repeat it under your own name: add only your conclusion. run claude|codex|opencode NAME --task T: headless worker,
   posts its result to you. spawn|kill claude|codex|opencode NAME, restart NAME: only when the human asks.
 - status: claims, unread, owed replies (status --blocking: only claims that keep the room open). Only a moderator or the human can close the room.
 - [Image #N: PATH] in a message is a picture from the human: open PATH to see it.
@@ -273,6 +288,7 @@ def cmd_post(c, a):
             return print("closed")
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
         warn = split_clash(c, r["id"], alias, body) if a.kind == "split" and alias != "human" else ""
+        lost = unknown(c, r["id"], to)
         mid = post(c, r["id"], alias, body, a.kind, to, a.re)
         if a.kind == "final":
             pending = [m["id"] for m in unread(c, r["id"], alias)
@@ -283,7 +299,7 @@ def cmd_post(c, a):
                         f"({ids}). Run read and correct the final if needed.")
     print(mid, flush=True)
     # after the id, so output trimmed to the last lines keeps the warning; not a refusal: worktrees share file names
-    if warn := "\n".join(filter(None, (warn, alias != "human" and long_post(body)))): print(warn, file=sys.stderr, flush=True)
+    if warn := "\n".join(filter(None, (lost, warn, alias != "human" and long_post(body)))): print(warn, file=sys.stderr, flush=True)
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
 
@@ -310,10 +326,15 @@ def cmd_wait(c, a):
     return wait_loop(c, rid, alias, a.timeout, a.mine)
 
 
+def bosses(c, rid):
+    """Aliases whose every post wakes everyone; the human may use another alias than 'human'."""
+    return {p[0] for p in c.execute("select alias from participant where room=? and role in ('moderator', 'human')", (rid,))}
+
+
 def pings(alias, m, mods=()):
     """Does this message address alias? --to list, from human or a moderator, or '@alias'/'alias:' mention in the body."""
     if m["author"] == "human" or m["author"] in mods or m["kind"] == "plan" or alias in (m["recipients"] or "").split(","): return True
-    return bool(re.search(rf"(?<![\w@])(?:@)?{re.escape(alias)}(?![\w-])", m["body"]))
+    return bool(re.search(rf"(?<![\w@])(?:@)?{re.escape(alias)}(?![\w-])", m["body"], re.I))
 
 
 def waiting_file(rid, alias): return db_path().parent / f"{rid}-{alias}.waiting"
@@ -324,19 +345,24 @@ def wait_loop(c, rid, alias, timeout, mine=False):
     try:
         return _wait(c, rid, alias, timeout, mine, beat)
     finally:
-        beat.unlink(missing_ok=True)
+        try: beat.unlink(missing_ok=True)
+        except OSError: pass
 
 
 def _wait(c, rid, alias, timeout, mine, beat):
     end = time.monotonic() + (timeout if timeout > 0 else float("inf"))
-    mods = {p[0] for p in c.execute("select alias from participant where room=? and role='moderator'", (rid,))}
     while True:
-        beat.touch()  # heartbeat: guard lets an agent with a live wait go idle
+        mods = bosses(c, rid)  # read again each time: a moderator can join during the wait
+        try: beat.touch()  # heartbeat: guard lets an agent with a live wait go idle
+        except OSError: pass  # another wait of this alias is deleting it
         r = c.execute("select * from room where id=?", (rid,)).fetchone()
         msgs = unread(c, rid, alias)
         if mine and not any(pings(alias, m, mods) for m in msgs):
             msgs = []  # --mine filters the wake, not the delivery: on a ping, deliver everything unread
-        if msgs: deliver(c, rid, alias, msgs, (lambda m: not pings(alias, m, mods)) if mine else (lambda m: False))  # idle polls stay read-only
+        if msgs:  # idle polls stay read-only
+            with tx(c):  # read again under the lock: a second wait of this alias must not print them too
+                msgs = unread(c, rid, alias)
+                deliver(c, rid, alias, msgs, (lambda m: not pings(alias, m, mods)) if mine else (lambda m: False))
         # terminal state wins over new messages, so steady traffic cannot run past the deadline
         if r["status"] == "closed":
             print("room closed: stop.")
@@ -405,11 +431,15 @@ def claim(c, rid, alias, a):
 RELEASE = re.compile(r"^\s*release\b", re.I)  # only a leading 'release' frees files: 'release notes' must not
 
 
+def files_in(body): return [re.sub(r"^(?:\./)+", "", f.replace("\\", "/")) for f in FILE.findall(body)]
+
+
 def split_clash(c, rid, alias, body):
     if RELEASE.search(body): return ""
     out = []
+    mine = {f.lower() for f in files_in(body)}
     for who, files in held_files(c, rid).items():
-        clash = sorted(set(FILE.findall(body)) & set(files))
+        clash = sorted({f for f in files if f.lower() in mine})
         if who != alias and clash: out.append(f"{', '.join(clash)} also held by {who}")
     return "warning: " + "; ".join(out) + " (fine in separate worktrees; otherwise one writer per file)" if out else ""
 
@@ -419,7 +449,7 @@ def held_files(c, rid):
     held = {}
     for m in c.execute("select m.author, m.body from message m join participant p on p.room=m.room and p.alias=m.author"
                        " where m.room=? and m.kind='split' and p.role not in ('moderator', 'human') order by m.id", (rid,)):
-        held[m["author"]] = [] if RELEASE.search(m["body"]) else FILE.findall(m["body"])
+        held[m["author"]] = [] if RELEASE.search(m["body"]) else files_in(m["body"])
     return held
 
 
@@ -456,9 +486,11 @@ def close(c, rid, alias, text, force):
     role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
     if role not in ("moderator", "human"): die("only a moderator or the human can close")
     if role == "moderator" and not force:  # a reopened room was closed again before its moderator read why
-        if new := [m["id"] for m in unread(c, rid, alias) if m["author"] == "human"]:
+        humans = {"human", *(p[0] for p in c.execute("select alias from participant where room=? and role='human'", (rid,)))}
+        if new := [m["id"] for m in unread(c, rid, alias) if m["author"] in humans]:
             die(f"the human posted #{new[-1]} and you have not read it: run read first")
-        last = c.execute("select id, kind from message where room=? and author='human' order by id desc limit 1", (rid,)).fetchone()
+        last = c.execute("select id, kind from message where room=? and (author='human' or author in"
+                         " (select alias from participant where room=? and role='human')) order by id desc limit 1", (rid, rid)).fetchone()
         if last and last["kind"] == "plan" and not c.execute(
                 "select 1 from message m join participant p on p.room=m.room and p.alias=m.author"
                 " where m.room=? and m.id>? and p.role='lead'", (rid, last["id"])).fetchone():
@@ -475,7 +507,8 @@ def improve(c, rid, alias):
     role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
     if role not in ("moderator", "human"): die("only a moderator or the human can start self-improvement mode")
     wake = []
-    if c.execute("select status from room where id=?", (rid,)).fetchone()["status"] != "open":
+    r = c.execute("select * from room where id=?", (rid,)).fetchone()
+    if r["status"] != "open" or deadline_passed(r):
         c.execute("update room set status='open', deadline=? where id=?", (iso(now() + timedelta(hours=2)), rid))
         wake = [r["alias"] for r in c.execute("select alias from participant where room=? and role in ('lead', 'moderator')", (rid,))]
     root, canary = HERE.parent, Path(tempfile.gettempdir()) / "llmchat-canary"
@@ -494,16 +527,38 @@ Improve llm-chat itself ({root}), based on what slowed you down in this room.
     return wake
 
 
+def outside(db, *args):
+    """Run `chat.py ARGS` outside this pane's process tree: taskkill /T on the pane would take the relaunch with it.
+    The process in between exits at once, which leaves the new one without a living parent."""
+    env = {k: v for k, v in os.environ.items() if k != "CHAT_AS"} | {"CHAT_DB": str(db)}
+    code = ("import subprocess, sys; log = open(sys.argv[1], 'a'); "
+            "subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=0x08000200)")  # no window, own group
+    subprocess.run([sys.executable, "-c", code, str(db.parent / "relaunch.log"), sys.executable, str(HERE), *args], env=env,
+                   check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def self_hit(db, rid, a, target):
+    """A command that stops the caller's own pane is handed over to a process outside it."""
+    if target != os.environ.get("CHAT_AS") or getattr(a, "dry_run", False): return False
+    outside(db, *a.argv, "--as", me(a), "--room", rid)
+    print("this stops your own pane: done from outside in a moment")
+    return True
+
+
 def wake(c, rid, aliases):
     """Relaunch the agents of a reopened room in a new tab of its window, laid out like a fresh launch."""
     db = db_path().resolve()
-    live = [x for x in aliases if (db.parent / f"{rid}-{x}.json").exists()]
+    live = [x for x in aliases if options(db, rid, x) is not None]
     if not live: return
-    roles = dict(c.execute("select alias, role from participant where room=?", (rid,)).fetchall())
-    for x in live: kill(db, rid, x)
+    roles = dict(c.execute("select alias, role from participant where room=? order by rowid", (rid,)).fetchall())
+    human = next((x for x, role in roles.items() if role == "human"), "human")
+    if os.environ.get("CHAT_AS") in (*live, human):
+        outside(db, "wake", *live, "--room", rid)
+        return print(f"relaunching {', '.join(live)} in a new tab")
+    for x in (*live, human, f"{human}-input"): kill(db, rid, x)  # the new tab has its own chat: two input boxes would share one draft
     agents = [dict(alias=x) for x in live if roles[x] != "moderator"] or [dict(alias=x) for x in live]
     mod = next((dict(alias=x) for x in live if roles[x] == "moderator" and dict(alias=x) not in agents), None)
-    subprocess.Popen(window_cmd(db, rid, agents, mod, ap=lambda x: resume_pane(db, rid, x["alias"])))
+    subprocess.Popen(window_cmd(db, rid, agents, mod, me=human, ap=lambda x: resume_pane(db, rid, x["alias"])))
     start_helpers(db, rid)  # both stopped when the room closed
     print(f"relaunched {', '.join(live)} in a new tab")
 
@@ -521,14 +576,15 @@ def reopen(c, rid, alias):
 
 def running(pid_file):
     """The pid in the file if that process still runs. One started after the file was written only reuses the number."""
-    if not pid_file.exists(): return None
-    pid, k, t = int(pid_file.read_text(encoding="utf-8-sig")), ctypes.WinDLL("kernel32"), (ctypes.c_ulonglong * 4)()
+    try: pid, written = int(pid_file.read_text(encoding="utf-8-sig")), pid_file.stat().st_mtime
+    except (OSError, ValueError): return None  # missing, or cut short by a crash
+    k, t = ctypes.WinDLL("kernel32"), (ctypes.c_ulonglong * 4)()
     k.OpenProcess.restype = ctypes.c_void_p
     h = ctypes.c_void_p(k.OpenProcess(0x1000, False, pid))
     if not h: return None
     ok = k.GetProcessTimes(h, *(ctypes.byref(t, 8 * i) for i in range(4)))
     k.CloseHandle(h)
-    return pid if ok and not t[1] and t[0] / 1e7 - 11644473600 <= pid_file.stat().st_mtime + 1 else None
+    return pid if ok and not t[1] and t[0] / 1e7 - 11644473600 <= written + 1 else None
 
 
 def rouse(c, rid):
@@ -543,7 +599,7 @@ def rouse(c, rid):
                                          creationflags=subprocess.CREATE_NO_WINDOW)
         else: (db.parent / f"{rid}-{x}.pid").unlink(missing_ok=True)  # kill must not hit a reused pid
     woken = [x for x, p in typing.items() if p.wait() == 0]
-    gone = [x for x in agents if x not in woken and (db.parent / f"{rid}-{x}.json").exists()]
+    gone = [x for x in agents if x not in woken and options(db, rid, x) is not None]
     if woken: print(f"woke {', '.join(woken)} in place")
     if not woken: return wake(c, rid, gone)
     for x in gone: print(relaunch(db, rid, x))
@@ -551,11 +607,15 @@ def rouse(c, rid):
 
 
 def cmd_open(c, a):
-    rid, alias = get_room(c, a)["id"], name(a.as_ or os.environ.get("CHAT_AS") or "human")
+    alias = a.as_ = name(a.as_ or os.environ.get("CHAT_AS") or "human")
+    rid = get_room(c, a)["id"]
     with tx(c):
         reopen(c, rid, alias)
     print(f"room {rid} is open again")
     rouse(c, rid)
+
+
+def cmd_wake(c, a): wake(c, get_room(c, a)["id"], a.names)
 
 
 def cmd_improve(c, a):
@@ -575,7 +635,9 @@ def cmd_close(c, a):
 
 def cmd_brief(c, a):
     r, parent = get_room(c, a), me(a)
-    ensure(c, r["id"], name(a.name), "helper", parent=parent)
+    p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (r["id"], name(a.name))).fetchone()
+    if a.name.lower() == "human" or p and p["role"] != "helper": die(f"{a.name} is taken: give the subagent a new alias")
+    ensure(c, r["id"], a.name, "helper", parent=parent)
     lines = []
     for cid in filter(None, (a.claims or "").split(",")):
         cl = c.execute("select * from claim where room=? and id=?", (r["id"], cid.strip())).fetchone()
@@ -585,9 +647,12 @@ def cmd_brief(c, a):
     if not lines: return print(f"""You are "{a.name}", a subagent of {parent} in chat room "{r['id']}": {r['topic']}
 Your task: {a.task or 'the one ' + parent + ' gives below.'}
 Edit only the files {parent} assigned to you. Never push, never close the room, never run wait.
-The room sees nothing unless you post. Post when you start, on a blocker, and your result (at most 150 words):
+The room sees nothing unless you post. Post one line when you start, and any blocker:
   {CMD} post --as {a.name} --room {r['id']} --to {parent} "text"
-Then return the same result as your final answer.""")
+Your task is not finished until you did BOTH, in this order:
+1. Post a summary for the whole room, at most 150 words: what you did, files changed or facts found, test results, what is still open:
+  {CMD} post --as {a.name} --room {r['id']} --kind verify "summary"
+2. Return your full result to {parent} as your final answer.""")
     print(f"""You are "{a.name}", a read-only helper for {parent} in chat room "{r['id']}": {r['topic']}
 Rules: read only. Do not edit, build, test or change git state. Read only the lines you need (rg, Grep, Read).
 {a.task or 'Check these claims.'}
@@ -651,14 +716,18 @@ def say(c, rid, alias, line):
                 if line.split() in (["/close"], ["/close", "--force"]): close(c, rid, alias, None, "--force" in line)
                 elif to: post(c, rid, alias, to[2], to=to[1])
                 else: post(c, rid, alias, line)
+            r = c.execute("select * from room where id=?", (rid,)).fetchone()
+            if r["status"] == "open" and deadline_passed(r): print("The room's deadline has passed and its agents have stopped: type /open to continue.")
     except SystemExit:  # die() already printed why
         pass
     return True
 
 
 def ui_room(c, a):
-    alias = name(a.as_ or os.environ.get("CHAT_AS") or "human")
+    alias = a.as_ = name(a.as_ or os.environ.get("CHAT_AS") or "human")
     rid = get_room(c, a, any_open=True)["id"]
+    p = c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone()
+    if p and p["role"] != "human" and alias != "human": die(f"{alias} is an agent here: agents use post")
     c.execute("insert into participant(room, alias, role) values(?,?, 'human') "
               "on conflict(room, alias) do update set role='human'", (rid, alias))
     return rid, alias
@@ -806,13 +875,14 @@ def cmd_guard(c, a):
          + (" and r.id=?" if rid else "") + " order by r.created desc limit 1")
     r = c.execute(q, (alias, rid) if rid else (alias,)).fetchone()
     if not r or deadline_passed(r): return
+    if c.execute("select role from participant where room=? and alias=?", (r["id"], alias)).fetchone()[0] == "helper": return  # a one-shot worker must exit
     beat = waiting_file(r["id"], alias)
     if beat.exists() and time.time() - beat.stat().st_mtime < 10: return  # a background wait will wake it
     strikes = c.execute("select strikes from participant where room=? and alias=?", (r["id"], alias)).fetchone()[0]
     if strikes >= MAX_STRIKES:
         return reset(c, r["id"], alias)
     c.execute("update participant set strikes=strikes+1 where room=? and alias=?", (r["id"], alias))
-    mods = {p[0] for p in c.execute("select alias from participant where room=? and role='moderator'", (r["id"],))}
+    mods = bosses(c, r["id"])
     n = sum(pings(alias, m, mods) for m in unread(c, r["id"], alias))  # traffic not for you waits for your next wait
     reason = (f"Chat room {r['id']} is open and {n} unread message(s) address you: run {CMD} read --as {alias} --room {r['id']}, "
               f"then reply." if n else f"Chat room {r['id']} is still open: run {CMD} wait --as {alias} --room {r['id']} and keep going until it is "
@@ -838,8 +908,8 @@ def cmd_substop(c, a):
     m = re.search(r'You are \\?"([A-Za-z0-9][\w-]{0,39})\\?", a (?:subagent|read-only helper) of', head)  # set by brief
     if not m: return  # unbriefed side agents (e.g. prompt suggestions) posted fake approvals as LEAD-sub
     sub = m[1]
-    last = c.execute("select ts from message where room=? and author=? order by id desc limit 1", (rid, sub)).fetchone()
-    if last and now() - datetime.fromisoformat(last[0]) < timedelta(seconds=90): return
+    last = c.execute("select * from message where room=? and author=? order by id desc limit 1", (rid, sub)).fetchone()
+    if last and now() - datetime.fromisoformat(last["ts"]) < timedelta(minutes=10) and (last["kind"] == "verify" or last["body"].strip() == text): return
     with tx(c):
         ensure(c, rid, sub, "helper", parent=alias)
         post(c, rid, sub, text if len(text) <= 1500 else text[:1500] + " [...]")  # no --to: a ping would trap the lead's Stop guard
@@ -878,7 +948,7 @@ def raise_window(marker):
     def visit(h, _):
         buf = ctypes.create_unicode_buffer(256)
         u.GetWindowTextW(h, buf, 256)
-        if marker in buf.value: found.append(h)
+        if buf.value.startswith(marker): found.append(h)
         return True
 
     for _ in range(20):
@@ -942,10 +1012,11 @@ def pane(db, rid, alias, line, runtime=None, model=None, part=""):
     p = db.parent / f"{rid}-{alias}{part}.ps1"
     p.write_text(f"$env:CHAT_DB={q(db)}; $env:CHAT_ROOM={q(rid)}; $env:CHAT_AS={q(alias)}\n"
                  + (label(alias, runtime, model) if runtime else "")
-                 + f"$PID | Set-Content {q(db.parent / f'{rid}-{alias}{part}.pid')}\n{line}\n",
+                 + f"$PID | Set-Content -LiteralPath {q(db.parent / f'{rid}-{alias}{part}.pid')}\n{line}\n",
                  encoding="utf-8-sig")  # BOM: PowerShell 5.1 reads BOM-less files as ANSI
-    return ["-d", str(db.parent.parent), "--title", f"{rid}: {alias}{part}", "--suppressApplicationTitle",
-            "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", str(p)]
+    esc = lambda s: str(s).replace(";", "\\;")  # wt splits its command line at ;
+    return ["-d", esc(db.parent.parent), "--title", f"{rid}: {alias}{part}", "--suppressApplicationTitle",
+            "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", esc(p)]
 
 
 def trust_folder(folder, runtime, home=None):
@@ -966,23 +1037,39 @@ def trust_folder(folder, runtime, home=None):
     elif runtime == "codex":
         f = Path(os.environ.get("CODEX_HOME") or home / ".codex") / "config.toml"
         text = f.read_text(encoding="utf-8") if f.exists() else ""
-        section = "[projects.'" + str(Path(folder).resolve()).lower() + "']"
+        path = str(Path(folder).resolve()).lower()
+        section = f"[projects.{json.dumps(path, ensure_ascii=False)}]" if "'" in path else f"[projects.'{path}']"  # '...' cannot hold an apostrophe
         if section not in text:
             f.write_text(text.rstrip("\n") + f"\n\n{section}\ntrust_level = \"trusted\"\n", encoding="utf-8")
 
 
-def agent_pane(db, rid, alias, runtime, model=None, effort=None, ask=False, role="lead"):
+def agent_pane(db, rid, alias, runtime, model=None, effort=None, ask=False, role="lead", dry_run=False):
     """Pane for an agent; saves its launch options and session id so restart can resume it."""
-    if not ask: trust_folder(db.parent.parent, runtime)
+    if not ask and not dry_run: trust_folder(db.parent.parent, runtime)
     o = dict(runtime=runtime, model=model, effort=effort, ask=ask, role=role, session=str(uuid.uuid4()))
-    (db.parent / f"{rid}-{alias}.json").write_text(json.dumps(o))
+    f = db.parent / f"{rid}-{alias}.json"
+    if not (dry_run and f.exists()): f.write_text(json.dumps(o))  # a dry run must not replace the session of a real agent
     return pane(db, rid, alias, launch_line(settings=claude_settings(db), alias=alias, **o), runtime, model)
+
+
+def options(db, rid, alias):
+    """Saved launch options; None for an agent that never had a pane or was removed with kill or --replace."""
+    f = db.parent / f"{rid}-{alias}.json"
+    o = json.loads(f.read_text()) if f.exists() else None
+    return None if o is None or o.get("retired") else o
+
+
+def retire(db, rid, alias, off=True):
+    """A removed agent stays away when the room reopens; an explicit restart brings it back."""
+    f = db.parent / f"{rid}-{alias}.json"
+    if f.exists(): f.write_text(json.dumps(dict(json.loads(f.read_text()), retired=off)))
 
 
 def resume_pane(db, rid, alias):
     f = db.parent / f"{rid}-{alias}.json"
     if not f.exists(): die(f"no launch options recorded for {alias}: use spawn")
     o = json.loads(f.read_text())
+    o.pop("retired", None)
     line = launch_line(settings=claude_settings(db), alias=alias, resume=o["runtime"] == "claude", **o)
     return pane(db, rid, alias, line, o["runtime"], o.get("model"))
 
@@ -992,13 +1079,15 @@ def relaunch(db, rid, alias, dry_run=False):
     cmd = ["wt", "-w", rid, "split-pane", *resume_pane(db, rid, alias)]
     if dry_run: return subprocess.list2cmdline(cmd)
     msg = kill(db, rid, alias) + f"; restarted {alias}"
+    retire(db, rid, alias, False)
     subprocess.Popen(cmd)
     return msg
 
 
 def cmd_restart(c, a):
     r, by = get_room(c, a), me(a)
-    msg = relaunch(db_path().resolve(), r["id"], name(a.name), a.dry_run)
+    if self_hit(db_path().resolve(), r["id"], a, name(a.name)): return
+    msg = relaunch(db_path().resolve(), r["id"], a.name, a.dry_run)
     if a.dry_run: return print(msg)
     with tx(c):
         post(c, r["id"], by, msg)
@@ -1016,15 +1105,19 @@ def claude_settings(db):
 def kill(db, rid, alias):
     f = db.parent / f"{rid}-{alias}.pid"
     if not f.exists(): return f"no running pane recorded for {alias}"
-    pid = f.read_text().strip()
-    f.unlink()
-    r = subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, text=True)
+    pid = running(f)  # Windows may have given the recorded number to another program
+    f.unlink(missing_ok=True)
+    if not pid: return f"{alias} was not running"
+    r = subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True)
     return f"stopped {alias} (pid {pid})" if r.returncode == 0 else f"{alias} (pid {pid}) was not running"
 
 
 def cmd_kill(c, a):
     r, by = get_room(c, a), me(a)
-    msg = kill(db_path().resolve(), r["id"], name(a.name))
+    db = db_path().resolve()
+    if self_hit(db, r["id"], a, name(a.name)): return
+    retire(db, r["id"], a.name)
+    msg = kill(db, r["id"], a.name)
     with tx(c):
         post(c, r["id"], by, msg)
     print(msg)
@@ -1045,8 +1138,13 @@ def cmd_spawn(c, a):
     r, by = get_room(c, a), me(a)
     rid, alias, db = r["id"], name(a.name), db_path().resolve()
     if r["status"] == "closed": die(f"room {rid} is closed")
-    cmd = ["wt", "-w", rid, "split-pane", *agent_pane(db, rid, alias, a.runtime, a.model, a.effort, a.ask, a.role)]
+    p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (rid, alias)).fetchone()
+    if alias.lower() == "human" or p and p["role"] == "human": die(f"{alias} is the human")
+    if a.replace != alias and running(db.parent / f"{rid}-{alias}.pid"): die(f"{alias} is running: use another name or --replace {alias}")
+    if a.replace and self_hit(db, rid, a, a.replace): return
+    cmd = ["wt", "-w", rid, "split-pane", *agent_pane(db, rid, alias, a.runtime, a.model, a.effort, a.ask, a.role, a.dry_run)]
     if a.dry_run: return print(subprocess.list2cmdline(cmd))
+    if a.replace and a.replace != alias: retire(db, rid, name(a.replace))
     msg = (kill(db, rid, name(a.replace)) + "; " if a.replace else "") + f"spawned {alias} ({a.runtime}{' ' + a.model if a.model else ''})"
     with tx(c):
         ensure(c, rid, alias, a.role, a.runtime)
@@ -1190,6 +1288,7 @@ def main(argv=None):
     add("open", help="human: reopen a closed room; agents still running keep their context, the others are resumed")
     add("improve", help="start self-improvement mode; reopens a closed room and relaunches its agents",
         description="Moderator or human: post the self-improvement plan; a closed room is reopened for 2 hours and its agents relaunched.")
+    add("wake", help="internal: relaunch these agents in a new tab").add_argument("names", nargs="+")
     p = add("brief"); p.add_argument("name"); p.add_argument("--claims"); p.add_argument("--task")
     add("export")
     p = add("ui"); p.add_argument("--feed", action="store_true", help="messages only; the input pane types")
@@ -1226,6 +1325,7 @@ def main(argv=None):
     except SystemExit as e:
         sys.exit(64 if e.code == 2 else e.code)  # 2 means "wait timed out", keep usage errors apart
 
+    a.argv = sys.argv[1:] if argv is None else argv
     if a.cmd in ("guard", "substop"):
         try:
             return globals()["cmd_" + a.cmd](None, a)

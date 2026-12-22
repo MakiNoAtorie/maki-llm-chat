@@ -235,17 +235,17 @@ class Box(Editor):
         self.k.SetConsoleMode(self.hout, 7)
         self.cy = 0
         self.draw()
-        ahead, run = self.pending(), 0  # ahead: typed while the last message was being sent, so Enter there is a real one
+        run, last = 0, 0.0
         while True:
             queued = self.pending()
             run = run + 1 if queued else 0
-            ahead = ahead and queued
-            self.burst = run > 1 and not ahead
+            self.burst = run > 1
             while not self.pending(300):
                 self.save()
                 if shutil.get_terminal_size() != self.size: self.draw()
             ev, n = KeyEvent(), w.DWORD()
             self.k.ReadConsoleInputW(self.hin, ctypes.byref(ev), 1, ctypes.byref(n))
+            quick = time.monotonic() - last < 0.03  # nobody presses Enter this soon after a key
             ctrl, shift, ch = bool(ev.state & CTRL), bool(ev.state & SHIFT), ev.ch
             altgr = ctrl and ev.state & ALT
             alt_v = ev.vk == 86 and ev.state & ALT and not ctrl  # Windows Terminal keeps ctrl+v for itself
@@ -253,12 +253,11 @@ class Box(Editor):
             if alt_v or ev.vk == 86 and ctrl and not altgr and not text:
                 if label := self.image(): self.insert(label + " ")
                 else: sys.stdout.write("\a")
-                ahead = self.pending()  # typed while the image was being saved
                 self.draw()
                 continue
             for _ in range(max(ev.repeat, 1)):
                 if ev.vk == 13 or ch in "\r\n":
-                    if ctrl or shift or not ahead and (self.burst or self.pending(30)): self.insert("\n", typing=self.burst)
+                    if ctrl or shift or self.burst or quick or self.pending(30): self.insert("\n", typing=self.burst)
                     else:
                         self.pos, self.anchor = 0, None
                         self.draw()
@@ -280,6 +279,7 @@ class Box(Editor):
                 elif ctrl and ev.vk in (65, 89, 90): self.key(chr(ev.vk).lower())
                 elif ch == "\t": self.insert(ch)
             if not self.pending(): self.draw()
+            last = time.monotonic()
 
 
 if __name__ == "__main__": sys.exit(not type_into(int(sys.argv[1]), sys.argv[2]))
