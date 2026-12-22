@@ -121,9 +121,14 @@ def main(part):
         def sent(*items):
             n = len(posts())
             keys(h, *items)
-            time.sleep(0.15)  # an Enter right behind typed text counts as pasted
+            left = w.DWORD(1)
+            for _ in range(600):  # an Enter right behind typed text counts as pasted: let the box read it all first
+                assert k.GetNumberOfConsoleInputEvents(w.HANDLE(h), ctypes.byref(left))
+                if not left.value: break
+                time.sleep(0.05)
+            time.sleep(0.4)
             keys(h, "<enter>")
-            for _ in range(100):
+            for _ in range(400):
                 if len(posts()) > n: return posts()[-1]
                 time.sleep(0.05)
             raise AssertionError(f"nothing sent for {items}")
