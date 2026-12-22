@@ -343,19 +343,24 @@ def wait_loop(c, rid, alias, timeout, mine=False):
     try:
         return _wait(c, rid, alias, timeout, mine, beat)
     finally:
-        beat.unlink(missing_ok=True)
+        try: beat.unlink(missing_ok=True)
+        except OSError: pass
 
 
 def _wait(c, rid, alias, timeout, mine, beat):
     end = time.monotonic() + (timeout if timeout > 0 else float("inf"))
     while True:
         mods = bosses(c, rid)  # read again each time: a moderator can join during the wait
-        beat.touch()  # heartbeat: guard lets an agent with a live wait go idle
+        try: beat.touch()  # heartbeat: guard lets an agent with a live wait go idle
+        except OSError: pass  # another wait of this alias is deleting it
         r = c.execute("select * from room where id=?", (rid,)).fetchone()
         msgs = unread(c, rid, alias)
         if mine and not any(pings(alias, m, mods) for m in msgs):
             msgs = []  # --mine filters the wake, not the delivery: on a ping, deliver everything unread
-        if msgs: deliver(c, rid, alias, msgs, (lambda m: not pings(alias, m, mods)) if mine else (lambda m: False))  # idle polls stay read-only
+        if msgs:  # idle polls stay read-only
+            with tx(c):  # read again under the lock: a second wait of this alias must not print them too
+                msgs = unread(c, rid, alias)
+                deliver(c, rid, alias, msgs, (lambda m: not pings(alias, m, mods)) if mine else (lambda m: False))
         # terminal state wins over new messages, so steady traffic cannot run past the deadline
         if r["status"] == "closed":
             print("room closed: stop.")
