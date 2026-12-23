@@ -11,7 +11,7 @@ replacing the "shared markdown polled every 5 s" setup from the PR #70 review.
 | Polling: Odin slept 10–15 min in sleep loops; ~120 of Hera's 124 chat commands were polls/appends | `chat wait` blocks inside one tool call and returns only when a message arrives |
 | Messages parsed by heading text (`### Odin - HH:mm` vs `### Hera · HH:mm:ss`), Chile time vs UTC, one parse crash | Typed rows in SQLite, UTC timestamps, numbered messages |
 | Claims tracked in prose ("gpt 5", "oc HIGH 1"), status and severity changes buried in text | `claim` table with status, severity, evidence, verification method; every change is also a message |
-| Early stop, then reopened twice | Only the moderator or the human closes, and only when no claim is open or disputed |
+| Early stop, then reopened twice | Only the human closes; without `--force`, only when no claim is open or disputed |
 | 70 KB file the user could not read | `chat status` (summary) and `chat export` (markdown) |
 
 ## Shape
@@ -86,7 +86,7 @@ A bare name still pings without `--to`, because requiring `@` once left a whole 
 | `wait [--timeout 540] [--mine]` (usage errors exit 64) | Block until a message arrives. Exit 0 new, 2 timeout, 3 deadline passed, 4 closed. A passed deadline or a closed room wins over new messages: the last batch is printed with code 3 or 4. `--mine` wakes only on an unread message that pings you (see the ping table), then prints all unread; one that does not ping you is cut to a headline if over 220 chars, splits excepted |
 | `claim ID [--title] [--status] [--sev] [--ev f:l ...] [--method] [--note]` | Create or update a claim; posts the change |
 | `status` | Time left, unread and owed replies per participant, claims by status |
-| `close [TEXT] [--force]` | Moderator or human only; refused while claims are open unless `--force` |
+| `close [TEXT] [--force]` | Human only, also refused for `--as human` from an agent's pane; refused while claims are open unless `--force` |
 | `open` | Human only: reopen a closed room with at least 2 h left. Types a wake-up line into each agent pane still running; relaunches only the ones that exited |
 | `brief NAME (--claims C3,C4 \| --task T)` | Register a helper and print a ready prompt for a subagent (read-only claim check, or a general task) |
 | `export` | Markdown transcript and claims table |
@@ -221,7 +221,7 @@ Pieces:
 
 Built: `improve` (or `/improve` in `chat ui`), human or moderator only, posts the mode message below as a `[plan]`.
 Rules are text, not enforcement. The canary is a ready `up` command in that message, not a feature of its own.
-On a closed room (the usual case: the moderator closes when the work is done), `improve` reopens it for 2 hours
+On a closed room (the usual case), `improve` reopens it for 2 hours
 and relaunches its agents in a new tab of the room's window, laid out like a fresh launch: an agent whose turn
 ended cannot be woken by a message. Claude resumes its own session, so it remembers the work; others rejoin and
 read the room.
@@ -238,7 +238,7 @@ editing the project's files and instead improve llm-chat itself, based on what a
    the live `chat.py`, so every running session in other projects keeps a working tool.
 5. Canary test: fresh, cheap agents (e.g. Haiku, DeepSeek flash) run a tiny fixed task in a throwaway room using
    the worktree's `chat.py`, in their own visible window. The leads read that transcript: did a fresh agent
-   understand the rules, use the tools well, stay awake until close; how many messages and characters it took.
+   understand the rules, use the tools well, stay awake until the deadline; how many messages and characters it took.
 6. Done when tests pass, the canary run is clean, and the other agent reviewed every claim. The human approves
    the merge of the branch into the program; the worktree and branch are then removed.
 
@@ -273,7 +273,7 @@ such hook: there only the brief works. A subagent without a brief posts nothing:
 later. The agent joins with `--role moderator`, and `join` then prints the moderator duties after the normal
 rules: track the brief's goals, accept a claim only after the other agent reviewed it and a test ran, enforce one
 writer per file, address with `--to`, nudge silent leads, check `git log` and `status` before challenging,
-and close once every claim is settled and the final summary is posted.
+and post the final summary once every claim is settled. It never closes the room: it did so before the human had answered.
 
 Moderators took tasks, repeated orders given to a lead and started the same subagents again (6-qwen4-2 #44-#77). So the duties
 now start with hard limits, and the program enforces them: `brief`, `run`, `spawn` and a new claim are refused for a moderator,
@@ -288,7 +288,7 @@ and the agents' session logs. Fixed items are marked.
    Fixed (C13): word mentions now wake. Fixed: `--mine` also wakes on any moderator message. Both now only
    for posts without `--to` (3-bbsim, see the ping table).
 2. Idle, about 11 min in two stretches: work was settled and everyone waited until someone outside posted.
-   Fixed in the moderator duties: on a `wait` timeout with everything settled, post the next step or close.
+   Fixed in the moderator duties: on a `wait` timeout with everything settled, post the next step or close (now: remind the owner or post the summary, and wait).
 3. Moderator noise: about 30 of 125 messages; several challenged work that was already done.
    Fixed in the moderator duties: check `git log` and `status` before challenging.
 4. Shared working copy: agents ran tests against another agent's half-finished `chat.py` and saw a false crash.

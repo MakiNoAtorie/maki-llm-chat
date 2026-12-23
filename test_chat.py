@@ -41,7 +41,7 @@ def test_concurrent():
     run("join", "--role", "moderator", "--room", "race", who="mod")
     ps = []
     for i in range(6):
-        if i == 3: closer = spawn("close", "--room", "race", who="mod")
+        if i == 3: closer = spawn("close", "--room", "race", who="human")
         ps.append(spawn("post", f"racer-{i}", "--room", "race", who=f"r{i}"))
     assert (closer.wait(timeout=60), closer.stdout.read()) == (0, "closed\n")
     res = [(p.wait(timeout=60), p.stdout.read()) for p in ps]
@@ -149,21 +149,21 @@ def main():
     assert "disputed" in run("status")[1] and "a.cpp:10, b.cpp:2" in run("status")[1]
     assert "a.cpp:10, b.cpp:2" in run("status", "--blocking")[1]
     run("join", "--role", "moderator", who="zeus")
-    assert "only a moderator" in run("close", "--force", who="odin")[1]
+    assert "only the human can close" in run("close", "--force", who="odin")[1]
     run("init", "unrelated", "--id", "other")  # a closed room must not hand its agents over to this one
-    rc, out = run("close", who="zeus")
+    rc, out = run("close", "--room", room, who="human")
     assert rc == 1 and "C1" in out, out
     assert "needs a run" in run("claim", "C1", "--status", "agreed", who="hera")[1]  # method is still read
     run("claim", "C1", "--status", "agreed", "--method", "ran", who="hera")
     assert "already exists as agreed" in run("claim", "C1", "--title", "other", who="odin")[1]  # a settled id is not reused
     assert "culling inverted" in run("status", "--room", room)[1]
     assert run("status", "--room", room, "--blocking")[1].rstrip().endswith("blocking claims:")
-    assert run("close", "done", who="zeus") == (0, "closed\n")
+    assert run("close", "done", "--room", room, who="human") == (0, "closed\n")
     run("init", "post close", "--id", "pc")
     run("join", "--role", "moderator", "--room", "pc", who="zeus")
     assert run("post", "final", "--kind", "close", "--room", "pc", who="lead2")[0] == 0  # a lead's [close] is only a marker
     assert "closed" not in run("status", "--room", "pc")[1].split("\n")[0]
-    assert run("post", "bye", "--kind", "close", "--room", "pc", who="zeus") == (0, "closed\n")
+    assert run("post", "bye", "--kind", "close", "--room", "pc", who="human") == (0, "closed\n")
     assert "is closed" in run("post", "late", "--room", "pc", who="lead2")[1]
     run("init", "human can close", "--id", "hc")
     assert run("close", "--room", "hc", who="human") == (0, "closed\n")
@@ -279,15 +279,13 @@ def test_final_warning():
 
 
 def test_friction():
-    # a moderator cannot close over an unread human message; a note-only claim update posts; late warnings; guard; watchdog
+    # a note-only claim update posts; late warnings; guard; watchdog
     os.environ["CHAT_DB"] = ENV["CHAT_DB"]
     import chat
     run("init", "fr", "--id", "fr")
     run("join", "--room", "fr", "--runtime", "claude", who="odin")
     run("join", "--room", "fr", "--role", "moderator", "--runtime", "claude", who="zeus")
     run("post", "--room", "fr", "one more task", who="human")
-    rc, out = run("close", "--room", "fr", who="zeus")
-    assert rc == 1 and "have not read" in out, out
     run("read", "--room", "fr", who="zeus"); run("read", "--room", "fr", who="odin")
     assert run("claim", "--room", "fr", "--title", "t", who="odin")[0] == 0
     rc, out = run("claim", "C1", "--room", "fr", "--note", "more detail", who="odin")
@@ -319,20 +317,20 @@ def test_friction():
     assert chat.watch_tick(c, "fr", 300) is None  # everyone is in a live wait: no 'a pane may have died'
     for b in beats: b.unlink()
     assert chat.watch_tick(c, "fr", 300)  # nobody waiting: the human is told
-    assert run("close", "--room", "fr", "--force", who="zeus")[0] == 0
+    assert run("close", "--room", "fr", "--force", who="human")[0] == 0
 
 
-def test_close_after_plan():
-    # a moderator that already read the human's new plan still cannot close before a lead answers it
+def test_only_human_closes():
     run("init", "cp", "--id", "cp")
     run("join", "--room", "cp", who="odin"); run("join", "--room", "cp", "--role", "moderator", who="zeus")
-    run("post", "--room", "cp", "--kind", "plan", "new task", who="human")
-    run("read", "--room", "cp", who="zeus")
-    rc, out = run("close", "--room", "cp", who="zeus")
-    assert rc == 1 and "no lead has answered" in out, out
-    run("post", "--room", "cp", "ack", who="odin")
-    run("read", "--room", "cp", who="zeus")
-    assert run("close", "--room", "cp", who="zeus")[0] == 0
+    run("post", "--room", "cp", "close it when done", who="human"); run("read", "--room", "cp", who="zeus")
+    for who, args in (("zeus", ("close", "--force")), ("zeus", ("post", "bye", "--kind", "close")), ("odin", ("close",)),
+                      ("zeus", ("close", "--as", "human")), ("odin", ("close", "--as", "human"))):  # --as human in an agent's pane
+        rc, out = run(*args, "--room", "cp", who=who)
+        assert rc == 1 and "only the human can close" in out, (who, args, out)
+    assert "NEVER close the room" in run("join", "--room", "cp", "--role", "moderator", who="zeus")[1]
+    assert run("send", stdin="/close", who="human", CHAT_ROOM="cp")[0] == 0
+    assert "is closed" in run("post", "late", "--room", "cp", who="odin")[1]
 
 
 def test_improve_closed():
@@ -351,7 +349,7 @@ def test_reopen():
     run("init", "again", "--id", "again")
     run("join", "--room", "again", "--role", "moderator", who="zeus")
     assert "already open" in run("open", "--room", "again", who="human")[1]
-    assert run("close", "--room", "again", who="zeus")[0] == 0
+    assert run("close", "--room", "again", who="human")[0] == 0
     assert "only the human" in run("open", "--room", "again", who="zeus")[1]
     rc, out = run("send", stdin="/open", who="human", CHAT_ROOM="again")
     assert rc == 0 and "is closed" not in out, out
@@ -480,7 +478,7 @@ def test_to_all():
 def test_close_text_mine():  # --mine filters the wake only: the last batch is printed
     say, wake = room_of("bye")
     run("join", "--role", "moderator", "--room", "bye", who="mo")
-    run("close", "all done, see report", "--room", "bye", who="mo")
+    run("close", "all done, see report", "--room", "bye", who="human")
     rc, out = wake()
     assert rc == 4 and "all done, see report" in out, (rc, out)
 
@@ -749,7 +747,6 @@ def test_waits():
     assert w.wait(30) == 0  # the moderator joined after the wait began
     assert run("send", stdin="hello all", who="bob", CHAT_ROOM="wa")[0] == 0
     assert run("wait", "--mine", "--timeout", "1", "--room", "wa", who="odin")[0] == 0  # the human as bob
-    assert "have not read" in run("close", "--room", "wa", who="zeus")[1]
     run("read", "--room", "wa", who="hera")
     ws = [spawn("wait", "--timeout", "4", "--room", "wa", who="hera") for _ in range(4)]
     time.sleep(1.5)
@@ -775,7 +772,7 @@ def test_identity():
     import chat, swarm
     run("init", "id", "--id", "id"); run("join", "--room", "id", who="odin")
     assert "agent here" in run("send", stdin="hi", who="odin", CHAT_ROOM="id")[1]
-    assert "only a moderator" in run("close", "--room", "id", who="odin")[1]
+    assert "only the human can close" in run("close", "--room", "id", who="odin")[1]
     c = chat.connect()
     for taken in ("odin", "Odin", "human"):
         try: swarm.run(c, "id", "odin", "claude", taken, "x")
@@ -928,7 +925,7 @@ def rest_b():
     test_wrap()
     test_watch()
     test_final_warning()
-    test_close_after_plan()
+    test_only_human_closes()
     print("ok")
 
 

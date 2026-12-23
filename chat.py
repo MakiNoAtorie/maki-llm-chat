@@ -197,7 +197,7 @@ def create_room(c, topic, deadline=None, rid=None):
 
 
 MOD_RULES = """
-MODERATOR duties. You watch, remind and close. You NEVER do or create work. These limits beat every other rule here:
+MODERATOR duties. You watch and remind. You NEVER do or create work. These limits beat every other rule here:
 - NEVER take a task: no code, file edits, worktree, branch, canary, investigation, "I own X" or claim of your own.
 - NEVER start agents: no subagents, brief, run, spawn or up, also when the human asks for agents without naming who.
   The program refuses them for you. Do not work around it.
@@ -220,8 +220,10 @@ Your duties, inside those limits:
 - Before any challenge, check git log and status: if it is already done, say nothing.
 - Use plain wait, not --mine: you must see everything. Nothing to do: wait again. Do not fill the time.
 - When wait times out (exit 2) and all claims are settled: if a goal of the brief is unfinished, remind its owner;
-  if none is, post the end summary and close.
-- 10 min before the deadline, ask for the final summary to human. Close once every claim is settled and it is posted.
+  if none is, post the end summary once, then wait.
+- NEVER close the room: only the human does, with /close. End your summary with "Type /close to end the room, or tell us
+  what is next" and wait, however long it takes. Do not ask again.
+- 10 min before the deadline, ask for the final summary to human.
 - Keep posts under 80 words.
 - A bare name in your --to post wakes nobody outside the --to list: use --to A,B for everyone who must act."""
 
@@ -275,7 +277,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   without --to, your name, a [plan] or a moderator. So use --to for one agent and @all or --to all when everyone must act. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
 - Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.{work}
-- status: claims, unread, owed replies (status --blocking: only claims that keep the room open). Only a moderator or the human can close the room.
+- status: claims, unread, owed replies (status --blocking: only claims that keep the room open). Only the human can close the room: work that is done is not a reason to stop waiting.
 - [Image #N: PATH] in a message is a picture from the human: open PATH to see it.
 Start: run read.""" + (MOD_RULES if role == "moderator" else "")
 
@@ -314,7 +316,7 @@ def cmd_post(c, a):
     if not body: die("empty message")
     with tx(c):
         role = (c.execute("select role from participant where room=? and alias=?", (r["id"], alias)).fetchone() or {"role": None})["role"]
-        if a.kind == "close" and role in ("moderator", "human"):  # their [close] post is the close; a lead's stays a plain marker
+        if a.kind == "close" and role in ("moderator", "human"):  # the human's [close] post is the close, a moderator's is refused; a lead's stays a plain marker
             close(c, r["id"], alias, body, False)
             return print("closed")
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
@@ -525,20 +527,12 @@ def cmd_status(c, a):
 
 def close(c, rid, alias, text, force):
     role = (c.execute("select role from participant where room=? and alias=?", (rid, alias)).fetchone() or {"role": None})["role"]
-    if role not in ("moderator", "human"): die("only a moderator or the human can close")
-    if role == "moderator" and not force:  # a reopened room was closed again before its moderator read why
-        humans = {"human", *(p[0] for p in c.execute("select alias from participant where room=? and role='human'", (rid,)))}
-        if new := [m["id"] for m in unread(c, rid, alias) if m["author"] in humans]:
-            die(f"the human posted #{new[-1]} and you have not read it: run read first")
-        last = c.execute("select id, kind from message where room=? and (author='human' or author in"
-                         " (select alias from participant where room=? and role='human')) order by id desc limit 1", (rid, rid)).fetchone()
-        if last and last["kind"] == "plan" and not c.execute(
-                "select 1 from message m join participant p on p.room=m.room and p.alias=m.author"
-                " where m.room=? and m.id>? and p.role='lead'", (rid, last["id"])).fetchone():
-            die(f"no lead has answered the human's plan #{last['id']}: it replaces any earlier request to close")
+    me_ = os.environ.get("CHAT_AS")  # an agent's pane: --as human there is still the agent
+    agent = me_ and c.execute("select 1 from participant where room=? and lower(alias)=lower(?) and role in ('lead', 'moderator')", (rid, me_)).fetchone()
+    if role != "human" or agent: die("only the human can close: post the summary --to human, say that /close ends the room, and wait")
     left = [x["id"] for x in c.execute(f"select id from claim where room=? and status in {OPEN}", (rid,))]
     if left and not force: die(f"claims still open or disputed: {', '.join(left)}. Settle them or use --force.")
-    post(c, rid, alias, text or "room closed", "close", to="human" if text and role == "moderator" else None)
+    post(c, rid, alias, text or "room closed", "close")
     c.execute("update room set status='closed' where id=?", (rid,))
 
 
@@ -560,10 +554,10 @@ Steps 1-4 are for the leads. The moderator only tracks them: no claims, worktree
 2. Work on a copy: git -C {q(root)} worktree add ../llmchat-ALIAS -b ALIAS/improve. Never edit the live chat.py:
    other rooms run on it. One writer per file, announced with [split]. Run python test_chat.py in your worktree.
 3. Canary: fresh cheap agents run a tiny fixed task on your worktree's chat.py in a throwaway room, in their own window:
-   python WORKTREE/chat.py up "canary: add a one-line docstring to hello.py, agree, close" --dir {q(canary)} --left claude
+   python WORKTREE/chat.py up "canary: add a one-line docstring to hello.py, agree, post the summary" --dir {q(canary)} --left claude
    --left-model haiku --right opencode --right-model deepseek/deepseek-flash --mod claude --mod-model haiku --deadline 15m
    (make the folder and an empty hello.py first). Read its transcript (export): did they follow the rules, stay awake until
-   close, how many messages and characters.
+   the deadline (nobody closes it), how many messages and characters.
 4. Done when tests pass, the canary run is clean and the other lead reviewed every claim. The human approves each merge
    into the program; then remove the worktree and branch. Never push: the human publishes.""", "plan")
     return wake
@@ -613,7 +607,7 @@ def reopen(c, rid, alias):
     if r["status"] == "open" and not deadline_passed(r): die(f"room {rid} is already open")
     end = r["deadline"] and max(datetime.fromisoformat(r["deadline"]), now() + timedelta(hours=2))
     c.execute("update room set status='open', deadline=? where id=?", (end and iso(end), rid))
-    post(c, rid, alias, "Room reopened: the work is not done. Keep your context and wait for my next message. Do not close the room until I ask.")
+    post(c, rid, alias, "Room reopened: the work is not done. Keep your context and wait for my next message. I close it myself.")
 
 
 def running(pid_file):
@@ -1248,9 +1242,9 @@ def start_helpers(db, rid):
     if discord_bridge.configured() and not alive("discord"): background(db, rid, "discord", "discord")
 
 
-QUIET = {"lead": "Room quiet for {m} min. Post your status or next step; if the work is done, post the summary --to human and ask them to close.",
+QUIET = {"lead": "Room quiet for {m} min. Post your status or next step; if the work is done, post the summary --to human and say that /close ends the room.",
          "moderator": "Room quiet for {m} min while open. Check status: remind a stalled lead --to them of the work they "
-                      "already hold, or post the summary --to human and close if the work is done. Do not start or invent work.",
+                      "already hold, or post the summary --to human if the work is done, then wait: only they close. Do not start or invent work.",
          "human": "Room quiet for {m} min and nobody answered my ping (#{n}). A pane may have died: look at the agents, "
                   "restart one with chat restart NAME, or /close."}
 

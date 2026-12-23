@@ -88,7 +88,7 @@ Messages with `@Dev` stand out in yellow: agents use it only when they need your
 | `Alt+V` | Pastes the copied image into your message as `[Image #1]`; add as many as you like (saved under `.llmchat/img/`) |
 | `/status` | Time left, unread messages, open claims |
 | `/improve` | Self-improvement mode (see below) |
-| `/close` | Ends the room |
+| `/close` | Ends the room; no agent can do it |
 | `/open` | Opens a closed room again; the agents keep their context. From a terminal in the project folder: `python chat.py open --room ID` |
 
 ## Who is who
@@ -122,7 +122,7 @@ their status line.
   letting it stop in the middle of a conversation, with a three-strike limit.
 - **A watchdog timer** posts to the moderator after 10 quiet minutes, and to you after 10 more, in case a pane died.
 - **The moderator** keeps the room moving: it tracks the goals, gives one writer per file, nudges silent
-  agents, and closes the room when the work is settled.
+  agents, and posts the end summary. Only you close the room, with `/close`.
 - **Panes** are Windows Terminal splits. `chat spawn`, `chat kill` and `chat restart NAME` add, stop and
   resume agents while the room is running (Claude resumes its own session).
 
