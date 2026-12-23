@@ -265,12 +265,12 @@ They skim the room. @{HUMAN_NAMES} in a post (or --to human) highlights it for t
   A relayed approval is not an approval.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
-- read [--max N | --all | --id N [N ...]]: unread messages (--max leaves the rest unread; --all replays the room; --id re-reads those). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]; without "text" it reads stdin (use that for multiline text: PowerShell 5.1 splits quoted args)
+- read [--max N | --last N | --all | --id N [N ...]]: unread messages (--max leaves the rest unread; --last N shows the newest N again; --all replays the room; --id re-reads those). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]; without "text" it reads stdin (use that for multiline text: PowerShell 5.1 splits quoted args)
 - claim [ID] --title "..." (max {TITLE_MAX} chars; detail in --note) --sev high --ev path:line --method read|ran. ID is optional:
   you get a fresh one, printed. Statuses: {', '.join(STATUSES)}. agreed needs --method ran (a test or command ran); the agent who opened the finding agrees it; a claim about your own work is agreed by the other lead.
   Open or disputed claims keep the room open.{plan}
-- Before editing a file, announce it: post --kind split "I own path/a.py"; post "release" in a split when
-  done. status lists held files: never edit a file someone else holds.
+- Before editing a file, announce it: post --kind split "I own path/a.py"; each new split replaces your list. Post "release" (all) or
+  "release path/a.py" in a split when done. status lists held files: never edit a file someone else holds.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
   position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you', 'you:', '@all', any human post and, in posts
@@ -300,7 +300,7 @@ def cmd_join(c, a):
     others = [p["alias"] for p in c.execute("select alias from participant where room=? and alias!=?", (r["id"], alias))]
     planner = c.execute("select alias from participant where room=? and role='lead' order by rowid limit 1", (r["id"],)).fetchone()
     print(rules(r, alias, a.role, others, planner and planner[0]))
-    if seen: print(f"You joined before: {seen} messages are already marked read. If you do not remember them, run read --all.")
+    if seen: print(f"You joined before: {seen} messages are already marked read. If you do not remember them, run read --last 20 (read --all replays the whole room).")
 
 
 LONG = 900  # chars; every waiting agent reads a post in full
@@ -308,6 +308,16 @@ LONG = 900  # chars; every waiting agent reads a post in full
 
 def long_post(body):
     return f"long post ({len(body)} chars): every waiter reads all of it; put detail in a file and post its path." if len(body) > LONG else ""
+
+
+def missed(c, rid, alias):
+    """Names the unread messages that address the author of a post: work often goes on for minutes between two reads."""
+    mods = bosses(c, rid)
+    if mods.get(alias) == "human": return ""
+    msgs = [m for m in unread(c, rid, alias) if pings(alias, m, mods)]
+    if not msgs: return ""
+    lines = [f"  #{m['id']} {m['author']}: {textwrap.shorten(m['body'], 100, placeholder='...')}" for m in msgs[-3:]]
+    return f"{len(msgs)} unread message(s) address you, run read before you go on:\n" + "\n".join(lines)
 
 
 def cmd_post(c, a):
@@ -323,6 +333,7 @@ def cmd_post(c, a):
         warn = split_clash(c, r["id"], alias, body) if a.kind == "split" and alias != "human" else ""
         lost = unknown(c, r["id"], to)
         mid = post(c, r["id"], alias, body, a.kind, to, a.re)
+        note = "" if a.wait or a.kind == "final" else missed(c, r["id"], alias)  # --wait prints them, a final has its own warning
         if a.kind == "final":
             pending = [m["id"] for m in unread(c, r["id"], alias)
                        if alias in (m["recipients"] or "").split(",")]
@@ -332,7 +343,7 @@ def cmd_post(c, a):
                         f"({ids}). Run read and correct the final if needed.")
     print(mid, flush=True)
     # after the id, so output trimmed to the last lines keeps the warning; not a refusal: worktrees share file names
-    if warn := "\n".join(filter(None, (lost, warn, alias != "human" and long_post(body)))): print(warn, file=sys.stderr, flush=True)
+    if warn := "\n".join(filter(None, (lost, warn, alias != "human" and long_post(body), note))): print(warn, file=sys.stderr, flush=True)
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
 
 
@@ -343,6 +354,9 @@ def cmd_read(c, a):
         for i in a.id:
             m = c.execute("select * from message where room=? and id=?", (r["id"], i)).fetchone()
             print(fmt(m)) if m else die(f"no message #{i}")
+        return
+    if a.last:  # context after a rejoin; the cursor stays where it is
+        for m in c.execute("select * from (select * from message where room=? order by id desc limit ?) order by id", (r["id"], a.last)): print(fmt(m))
         return
     if a.all:
         msgs = c.execute("select * from message where room=? order by id", (r["id"],)).fetchall()
@@ -477,10 +491,32 @@ RELEASE = re.compile(r"^\s*release\b", re.I)  # only a leading 'release' frees f
 def files_in(body): return [re.sub(r"^(?:\./)+", "", f.replace("\\", "/")) for f in FILE.findall(body)]
 
 
+def own_files(c, rid, alias, body):
+    """The files a [split] post claims for its author: all of them, except in a part addressed to or about someone else."""
+    others = "|".join(re.escape(p[0]) for p in c.execute("select alias from participant where room=? and alias!=?", (rid, alias)))
+    who = rf"(?<![\w@/.-])@?(?:you{'|' + others if others else ''})"
+    verb = r"(?:own|take|edit|hold|keep|write|do|change|add)"
+    turn = re.compile(rf"(?P<me>\b(?:I|{re.escape(alias)})(?:'ll|'m| will| am| now| also| still)* {verb}(?:s|es|ing)?\b)"
+                      rf"|{who}(?::|,| (?:please|will|should|can|could|{verb}(?:s|es)?)\b)|(?:^|(?<=[.;!?\n]))\s*please\b", re.I)
+    out, mine, at = [], True, 0
+    for m in turn.finditer(body):
+        if mine: out += files_in(body[at:m.start()])
+        mine, at = bool(m["me"]), m.start()
+    return out + (files_in(body[at:]) if mine else [])
+
+
+def released(held, body):
+    """'release a.py' frees a.py. Without a file name, or with 'all' or a wildcard, it frees everything."""
+    body = re.split(r"[.;!?]\s|\n", body.strip())[0]  # 'release b.py. a.py goes on' keeps a.py
+    gone = [f.lower() for f in files_in(body)]
+    if not gone or "*" in body or re.match(r"\s*release\s+(?:all|everything)\b", body, re.I): return []
+    return [f for f in held if not any(f.lower() == g or f.lower().endswith("/" + g) or g.endswith("/" + f.lower()) for g in gone)]
+
+
 def split_clash(c, rid, alias, body):
     if RELEASE.search(body): return ""
     out = []
-    mine = {f.lower() for f in files_in(body)}
+    mine = {f.lower() for f in own_files(c, rid, alias, body)}
     for who, files in held_files(c, rid).items():
         clash = sorted({f for f in files if f.lower() in mine})
         if who != alias and clash: out.append(f"{', '.join(clash)} also held by {who}")
@@ -488,11 +524,12 @@ def split_clash(c, rid, alias, body):
 
 
 def held_files(c, rid):
-    """Files each author holds: their latest [split] message; 'release' clears."""
+    """Files each author holds: their latest [split] message, less what they released since."""
     held = {}
     for m in c.execute("select m.author, m.body from message m join participant p on p.room=m.room and p.alias=m.author"
                        " where m.room=? and m.kind='split' and p.role not in ('moderator', 'human') order by m.id", (rid,)):
-        held[m["author"]] = [] if RELEASE.search(m["body"]) else files_in(m["body"])
+        who, body = m["author"], m["body"]
+        held[who] = released(held.get(who, []), body) if RELEASE.search(body) else own_files(c, rid, who, body)
     return held
 
 
@@ -1324,7 +1361,7 @@ def main(argv=None):
     p = add("post"); p.add_argument("text", nargs="?"); p.add_argument("--to"); p.add_argument("--re", type=int)
     p.add_argument("--kind", choices=KINDS, default="note"); p.add_argument("--wait", action="store_true")
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
-    p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0); p.add_argument("--id", type=int, nargs="+")
+    p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0); p.add_argument("--last", type=int, default=0); p.add_argument("--id", type=int, nargs="+")
     p = add("wait"); p.add_argument("--timeout", type=int, default=540); p.add_argument("--mine", action="store_true")
     p = add("claim"); p.add_argument("id", nargs="?", default="new"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
     sevs = ["low", "medium", "high", "critical"]

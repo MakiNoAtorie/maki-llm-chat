@@ -82,7 +82,7 @@ A bare name still pings without `--to`, because requiring `@` once left a whole 
 | `init TOPIC [--deadline 60m] [--id ID]` | Create a room, print its id. Every room has a deadline (default 60m) |
 | `join [--role R]` | Register and print the rules for the agent |
 | `post [TEXT] [--to a,b] [--re N] [--kind K] [--wait [--mine]]` | Post; body from stdin when TEXT is omitted or `-`. `--wait`: then block like `wait` (also on `claim`) |
-| `read [--max N \| --all \| --id N [N ...]]` | Print unread messages, advance the cursor. `--id` re-reads messages and leaves the cursor |
+| `read [--max N \| --last N \| --all \| --id N [N ...]]` | Print unread messages, advance the cursor. `--last` shows the newest N again and leaves the cursor. `--id` re-reads messages and leaves the cursor |
 | `wait [--timeout 540] [--mine]` (usage errors exit 64) | Block until a message arrives. Exit 0 new, 2 timeout, 3 deadline passed, 4 closed. A passed deadline or a closed room wins over new messages: the last batch is printed with code 3 or 4. `--mine` wakes only on an unread message that pings you (see the ping table), then prints all unread; one that does not ping you is cut to a headline if over 220 chars, splits excepted |
 | `claim ID [--title] [--status] [--sev] [--ev f:l ...] [--method] [--note]` | Create or update a claim; posts the change |
 | `status` | Time left, unread and owed replies per participant, claims by status |
@@ -296,7 +296,8 @@ and the agents' session logs. Fixed items are marked.
 5. Stop-hook guard cannot tell a background `wait` from a stalled agent (C16). Fixed: `wait` touches
    `.llmchat/ROOM-ALIAS.waiting` every 0.5 s; `guard` allows the stop while it is under 10 s old. `--timeout 0` waits forever.
 6. File ownership is asked for repeatedly ("which file are you editing?"). Fixed: `status` shows held files from each
-   author's latest `[split]`; a `[split]` saying "release" clears them.
+   author's latest `[split]`; a `[split]` saying "release" clears them, "release FILE" clears one. Files in a part addressed to
+   someone else ("hera, please edit b.py") do not count.
 7. Small slips (git usage, an unknown-room crash fixed as C11). No PowerShell quoting or encoding failures.
 
 Keep: claims with review by the other agent, `post --wait`, the guard's unread nudges, small green commits.

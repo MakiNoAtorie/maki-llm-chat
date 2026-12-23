@@ -271,7 +271,7 @@ def test_final_warning():
     assert "unread" not in send("first", "--kind", "final", who="bob")[1]
     code, mid = send("correction", "--to", "eve,bob")
     assert code == 0
-    assert "unread" not in send("note", who="bob")[1]
+    assert f"#{mid.strip()} ann: correction" in send("note", who="bob")[1]
     code, out = send("second", "--kind", "final", who="bob")
     assert code == 0 and f"1 unread direct message(s) (#{mid.strip()})" in out, out
     assert "correction" in run("read", "--room", room, who="bob")[1]
@@ -361,6 +361,49 @@ def test_reopen():
     assert chat.running(f) == os.getpid()
     os.utime(f, (0, 0))  # written before this process started: the number was reused
     assert chat.running(f) is None
+
+
+def test_missed():
+    say, wake = room_of("missed")
+    run("read", "--room", "missed", who="me")
+    say("general talk")
+    assert "address you" not in run("post", "hi", "--room", "missed", who="me")[1]
+    a = run("post", "stop, change of plan " + "z" * 200, "--room", "missed", who="human")[1].strip()
+    out = run("post", "done", "--room", "missed", who="me")[1]
+    assert out.splitlines()[0].isdigit() and "1 unread message(s) address you" in out and f"#{a} human: stop, change of plan" in out, out
+    assert len(out) < 300, out
+    assert "change of plan" in run("read", "--room", "missed", who="me")[1], "the notice must not mark it read"
+    assert "address you" not in run("post", "ok", "--room", "missed", who="me")[1]
+
+
+def test_split_owner():
+    run("init", "own", "--id", "own")
+    for who in ("odin", "hera"): run("join", "--room", "own", who=who)
+    def held(body, who="odin"):
+        run("post", "--kind", "split", body, "--room", "own", who=who)
+        return (re.findall(rf"held files:.*?\b{who} ([^;\n]*)", run("status", "--room", "own", who=who)[1]) or [""])[0]
+    assert held("I hold src/main.js, spec.md. hera, please change style.css") == "src/main.js, spec.md"
+    assert held("Models are ready. I own src/arc.js and test.html.\nYou own index.html and style.css, please add:\n- a switch in app.css") == "src/arc.js, test.html"
+    assert held("hera: take b.py. I take a.py (hera reviews) and c.py") == "a.py, c.py"
+    assert held("I own src/main.js. I tilt the table. Please set the captions in style.css") == "src/main.js"
+    assert held("editing a.py, src/b.py and c.py") == "a.py, src/b.py, c.py"
+    assert held("release b.py. a.py goes on") == "a.py, c.py"
+    assert held("release a.py c.py") == ""
+    held("I own a.py, b.py")
+    assert held("release all, tests in b.py pass") == ""
+    held("I own src/a.py, b.py")
+    assert held("release src/* b.py") == ""
+    held("I own a.py, b.py")
+    assert held("release") == ""
+
+
+def test_read_last():
+    say, _ = room_of("last")
+    for i in range(4): say(f"m{i}")
+    out = run("read", "--last", "2", "--room", "last", who="me")[1]
+    assert "m1" not in out and out.index("m2") < out.index("m3"), out
+    assert "m0" in run("read", "--room", "last", who="me")[1], "--last must not move the cursor"
+    assert "--last 20" in run("join", "--room", "last", who="me")[1]
 
 
 def test_read_max():
@@ -912,6 +955,9 @@ def rest_b():
     test_discord()
     test_mine()
     test_read_max()
+    test_missed()
+    test_split_owner()
+    test_read_last()
     test_mod_to_other()
     test_broadcast_to_all()
     test_split_not_cut()
