@@ -1080,6 +1080,16 @@ def test_noticed_by_post():  # C12
     assert "and this" in hook() and "stop it" not in hook()
 
 
+def test_noticed_file_blocked():  # C13
+    say, _ = room_of("nb")
+    (Path(ENV["CHAT_DB"]).parent / "nb-me.noticed").mkdir()  # writing it fails
+    say("stop it", "--to", "me")
+    rc, out = run("post", "my result", "--room", "nb", who="me")
+    assert rc == 0 and out.splitlines()[0].isdigit() and "stop it" in out, (rc, out)
+    assert "my result" in run("read", "--all", "--room", "nb", who="obs")[1], "the post must survive"
+    assert "stop it" in run("notice", who="me", stdin="{}", CHAT_ROOM="nb")[1], "better twice than never"
+
+
 def run_parts():
     # each part has its own temporary database, so they run at the same time; the slowest start first
     slow = ["main", "test_mine", "test_waits", "test_split_owner"]
