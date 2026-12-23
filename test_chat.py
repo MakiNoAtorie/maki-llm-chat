@@ -1,5 +1,6 @@
 """Self-check for chat.py: python test_chat.py"""
 import contextlib, io, json, os, re, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 CHAT = str(Path(__file__).with_name("chat.py"))
@@ -457,7 +458,12 @@ def test_mod_to_other():  # C5
     say("end summary", "--to", "human", who="mo")
     assert wake()[0] == 2, "a moderator post --to someone else must not wake"
     say("@Dev: is this ok?", who="mo")
-    assert wake()[0] == 0, "a broadcast that mentions the human still wakes everyone"
+    assert wake()[0] == 2, "a moderator's question for the human must not wake the leads"
+    for body in ("@Dev: ready. Leads: stop", "@Dev: ready, me goes on", "@Dev: ready. @all stop"):
+        say(body, who="mo")
+        assert wake()[0] == 0, body
+    say("@Dev: is this ok?")
+    assert wake()[0] == 2
     say("for me", "--to", "me", who="mo")
     assert wake()[0] == 0
     say("for all", who="mo")
@@ -965,54 +971,105 @@ def test_discord_old_room():
     assert "discord" not in sent[0]["username"].lower(), sent
 
 
-def fixes():
-    os.environ.update(ENV); os.environ.pop("CHAT_AS", None); os.environ.pop("CHAT_ROOM", None)
-    for f in (test_kill_and_retire, test_recipients, test_waits, test_deadline, test_identity, test_panes, test_outside,
-              test_subagents, test_discord_old_room):
-        f()
-    print("ok")
+def test_notice():
+    say, _ = room_of("nt")
+    folder = Path(ENV["CHAT_DB"]).parent
+    hook = lambda stdin="{}", who="me", **env: run("notice", who=who, stdin=stdin, CHAT_ROOM="nt", **env)
+    def state():
+        import sqlite3
+        c = sqlite3.connect(ENV["CHAT_DB"]); row = c.execute("select cursor, strikes from participant where room='nt' and alias='me'").fetchone(); c.close()
+        return row
+    say("general talk")
+    assert hook() == (0, ""), "nothing addresses me"
+    run("guard", who="me", stdin="{}", CHAT_ROOM="nt")  # one strike, which the hook must keep
+    before = state()
+    assert before[1] == 1, before
+    mid = say("stop the renders " + "z" * 400, "--to", "me")
+    assert hook('{"agent_id": "a1", "tool_name": "Bash"}') == (0, ""), "a subagent's tool call must not use up the notice"
+    rc, out = hook('{"tool_name": "Bash"}')
+    got = json.loads(out)["hookSpecificOutput"]
+    assert rc == 0 and got["hookEventName"] == "PostToolUse", out
+    text = got["additionalContext"]
+    assert "1 new message(s)" in text and f"#{mid} x: stop the renders" in text and "CUT" in text and len(text) < 600, text
+    assert hook() == (0, ""), "once per message"
+    assert state() == before and (folder / "nt-me.noticed").read_text() == mid, "cursor and strikes stay"
+    assert "stop the renders" in run("read", "--room", "nt", who="me")[1], "still unread"
+    say("again", "--to", "me")
+    run("wait", "--mine", "--timeout", "1", "--room", "nt", who="me")
+    assert hook() == (0, ""), "a wait has delivered it"
+    say("last one", "--to", "me")
+    assert hook(who="human") == (0, "") and hook("not json")[1], "bad input is no reason to stay silent"
+    say("and one more", "--to", "me")
+    run("close", "--room", "nt", who="human")
+    assert hook() == (0, ""), "a closed room is silent"
+    assert run("notice", stdin="{}") == (0, ""), "no agent"
+    os.environ["CHAT_DB"] = ENV["CHAT_DB"]
+    import chat
+    hooks = json.loads(chat.claude_settings(Path(ENV["CHAT_DB"])).read_text())["hooks"]
+    assert hooks["PostToolUse"][0]["hooks"][0]["command"].endswith(" notice") and "Bash" in hooks["PostToolUse"][0]["matcher"], hooks
 
 
-def rest_a():
-    test_concurrent()
-    test_resolution()
-    test_swarm()
-    test_fold_claims()
-    test_improve_closed()
-    test_reopen()
-    test_at_human()
-    test_planner()
-    test_friction()
-    print("ok")
+def test_freeing():
+    import chat
+    for body, free in (("done\nrelease", True), ("done\nRelease.", True), ("release", True), ("done\nrelease all", True), ("done\nrelease src/a.py and `b.py`", True),
+                       ("done\nrelease notes updated", False), ("release is ready", False), ("release a.py\nstill testing", False), ("done, release", False)):
+        assert bool(chat.freeing("verify", body)) == free, body
+    assert chat.freeing("split", "release of a.py: done") and not chat.freeing("split", "I own a.py\nrelease")
+    say, _ = room_of("fre")
+    held = lambda: (re.findall(r"held files: (.*)", run("status", "--room", "fre", who="me")[1]) or [""])[0]
+    say("I own src/a.py, b.py", "--kind", "split")
+    say("tested\nrelease notes updated", "--kind", "verify")
+    assert held() == "x src/a.py, b.py", held()
+    say("tested\nrelease src/a.py", "--kind", "verify")
+    assert held() == "x b.py", held()
+    brief = run("brief", "sub1", "--task", "t", "--room", "fre", who="me")[1]
+    assert "never touch" in brief and "x: b.py" in brief and "Post one line when you start" not in brief, brief
+    assert "x: b.py" not in run("brief", "sub2", "--task", "t", "--room", "fre", who="x")[1], "the parent's own files are its to give"
+    run("brief", "sub4", "--task", "t", "--room", "fre", who="me")
+    say("I own mine.py", "--kind", "split", who="sub4")
+    brief = run("brief", "sub4", "--task", "more", "--room", "fre", who="me")[1]
+    assert "mine.py" not in brief and "x: b.py" in brief, "a helper's own files are not held by others"
+    say("release", "--kind", "split", who="sub4")
+    say("tested\nrelease", "--kind", "verify")
+    assert held() == "" and "never touch" not in run("brief", "sub3", "--task", "t", "--room", "fre", who="me")[1], held()
 
 
-def rest_b():
-    test_cursors()
-    test_discord()
-    test_mine()
-    test_read_max()
-    test_missed()
-    test_split_owner()
-    test_read_last()
-    test_mod_to_other()
-    test_broadcast_to_all()
-    test_split_not_cut()
-    test_read_ids()
-    test_post_dash()
-    test_name_with_to()
-    test_all_beats_to()
-    test_human_alias_to()
-    test_to_all()
-    test_close_text_mine()
-    test_wrap()
-    test_watch()
-    test_final_warning()
-    test_only_human_closes()
-    print("ok")
+def test_marked_read():
+    say, wake = room_of("mr")
+    assert "marked read" not in wake()[1]
+    say("hi", "--to", "me")
+    rc, out = wake()
+    assert rc == 0 and out.rstrip().splitlines()[-1].startswith("(marked read"), out
+    say("bye", "--to", "me")
+    run("close", "--room", "mr", who="human")
+    rc, out = wake()
+    assert rc == 4 and "bye" in out and "marked read" not in out, out
+
+
+def test_relay():  # C10
+    say, wake = room_of("rl")
+    say("Dev said: stop all renders", "--kind", "relay")
+    rc, out = wake()
+    assert rc == 0 and "[relay]" in out, "a relay without --to wakes everyone"
+    say("Dev said: x goes on", "--kind", "relay", "--to", "lead1")
+    assert wake()[0] == 2, "one with --to wakes only those it names"
+
+
+def run_parts():
+    # each part has its own temporary database, so they run at the same time; the slowest start first
+    slow = ["main", "test_mine", "test_waits", "test_split_owner"]
+    parts = slow + sorted(n for n in globals() if n.startswith("test_") and n not in slow)
+    failed = []
+
+    def one(part):
+        p = subprocess.run([sys.executable, __file__, part], capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONUTF8="1"))
+        if p.returncode: failed.append(part); print(f"FAILED {part}\n{p.stdout}{p.stderr}", flush=True)
+    with ThreadPoolExecutor(6) as pool: list(pool.map(one, parts))
+    print(f"{len(parts) - len(failed)} of {len(parts)} parts ok" + (f", failed: {', '.join(sorted(failed))}" if failed else ""))
+    return bool(failed)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1: sys.exit(globals()[sys.argv[1]]())
-    # each part has its own temporary database, so they run at the same time
-    ps = [subprocess.Popen([sys.executable, __file__, part]) for part in ("main", "rest_a", "rest_b", "fixes")]
-    sys.exit(any([p.wait() for p in ps]))
+    if len(sys.argv) == 1: sys.exit(run_parts())
+    os.environ.update(ENV); os.environ.pop("CHAT_AS", None); os.environ.pop("CHAT_ROOM", None)
+    for part in sys.argv[1:]: globals()[part]()
