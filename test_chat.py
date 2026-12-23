@@ -273,7 +273,7 @@ def test_final_warning():
     assert code == 0
     assert f"#{mid.strip()} ann: correction" in send("note", who="bob")[1]
     code, out = send("second", "--kind", "final", who="bob")
-    assert code == 0 and f"1 unread direct message(s) (#{mid.strip()})" in out, out
+    assert code == 0 and "1 unread message(s) address you" in out and f"#{mid.strip()} ann" in out, out
     assert "correction" in run("read", "--room", room, who="bob")[1]
     assert "unread" not in send("updated", "--kind", "final", who="bob")[1]
 
@@ -374,6 +374,8 @@ def test_missed():
     assert len(out) < 300, out
     assert "change of plan" in run("read", "--room", "missed", who="me")[1], "the notice must not mark it read"
     assert "address you" not in run("post", "ok", "--room", "missed", who="me")[1]
+    run("post", "one more change", "--room", "missed", who="human")
+    assert "one more change" in run("post", "all done", "--kind", "final", "--room", "missed", who="me")[1], "a human post without --to counts for a final"
 
 
 def test_split_owner():
@@ -395,6 +397,19 @@ def test_split_owner():
     assert held("release src/* b.py") == ""
     held("I own a.py, b.py")
     assert held("release") == ""
+    held("I own a.py, src/a.py, lib/a.py, b.py")
+    assert held("release src/a.py") == "a.py, lib/a.py, b.py"
+    assert held("release all.py") == "a.py, lib/a.py, b.py"
+    held("I own src/a.py, b.py")
+    assert held("release lib/a.py") == "src/a.py, b.py"  # another path
+    assert held("release a.py") == "b.py"  # the only a.py
+    held("I own src/a.py, b.py")
+    assert held("release **src/a.py**") == "b.py"
+    held("I own src/a.py, lib/b.py")
+    assert held("release src/** and lib/** a.py") == ""
+    held("I own src/a.py, lib/a.py")
+    assert held("release a.py") == "src/a.py, lib/a.py"  # unclear which one: stays held
+    assert held("release all: done") == ""
 
 
 def test_read_last():
@@ -403,6 +418,7 @@ def test_read_last():
     out = run("read", "--last", "2", "--room", "last", who="me")[1]
     assert "m1" not in out and out.index("m2") < out.index("m3"), out
     assert "m0" in run("read", "--room", "last", who="me")[1], "--last must not move the cursor"
+    for bad in ("0", "-1"): assert run("read", "--last", bad, "--room", "last", who="x")[0] == 64
     assert "--last 20" in run("join", "--room", "last", who="me")[1]
 
 

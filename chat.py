@@ -317,7 +317,7 @@ def missed(c, rid, alias):
     msgs = [m for m in unread(c, rid, alias) if pings(alias, m, mods)]
     if not msgs: return ""
     lines = [f"  #{m['id']} {m['author']}: {textwrap.shorten(m['body'], 100, placeholder='...')}" for m in msgs[-3:]]
-    return f"{len(msgs)} unread message(s) address you, run read before you go on:\n" + "\n".join(lines)
+    return f"{len(msgs)} unread message(s) address you, run read, then correct what you posted if needed:\n" + "\n".join(lines)
 
 
 def cmd_post(c, a):
@@ -333,18 +333,16 @@ def cmd_post(c, a):
         warn = split_clash(c, r["id"], alias, body) if a.kind == "split" and alias != "human" else ""
         lost = unknown(c, r["id"], to)
         mid = post(c, r["id"], alias, body, a.kind, to, a.re)
-        note = "" if a.wait or a.kind == "final" else missed(c, r["id"], alias)  # --wait prints them, a final has its own warning
-        if a.kind == "final":
-            pending = [m["id"] for m in unread(c, r["id"], alias)
-                       if alias in (m["recipients"] or "").split(",")]
-            if pending:
-                ids = ", ".join(f"#{i}" for i in pending[-5:])
-                warn = (f"Final #{mid} posted with {len(pending)} unread direct message(s) "
-                        f"({ids}). Run read and correct the final if needed.")
+        note = "" if a.wait else missed(c, r["id"], alias)  # --wait prints them in full
     print(mid, flush=True)
     # after the id, so output trimmed to the last lines keeps the warning; not a refusal: worktrees share file names
     if warn := "\n".join(filter(None, (lost, warn, alias != "human" and long_post(body), note))): print(warn, file=sys.stderr, flush=True)
     if a.wait: return wait_loop(c, r["id"], alias, a.timeout, a.mine)
+
+
+def positive(s):
+    if int(s) < 1: raise ValueError
+    return int(s)
 
 
 def cmd_read(c, a):
@@ -506,11 +504,18 @@ def own_files(c, rid, alias, body):
 
 
 def released(held, body):
-    """'release a.py' frees a.py. Without a file name, or with 'all' or a wildcard, it frees everything."""
+    """'release a.py' frees that path, or the only held file with that name. Without a file name, or with 'all' or a wildcard, it frees everything."""
     body = re.split(r"[.;!?]\s|\n", body.strip())[0]  # 'release b.py. a.py goes on' keeps a.py
+    body = re.sub(r"\*\*(\S[^*]*)\*\*", r"\1", body)  # bold is not a wildcard
     gone = [f.lower() for f in files_in(body)]
-    if not gone or "*" in body or re.match(r"\s*release\s+(?:all|everything)\b", body, re.I): return []
-    return [f for f in held if not any(f.lower() == g or f.lower().endswith("/" + g) or g.endswith("/" + f.lower()) for g in gone)]
+    if not gone or "*" in body or re.match(r"\s*release\s+(?:all|everything)(?![\w/-]|\.\w)", body, re.I): return []
+    held = list(dict.fromkeys(held))
+    base = lambda p: p.rsplit("/", 1)[-1]
+    out = set()
+    for g in gone:
+        hits = [f for f in held if f.lower() == g] or [f for f in held if "/" not in g and base(f.lower()) == g]
+        if len(hits) == 1: out.add(hits[0])
+    return [f for f in held if f not in out]
 
 
 def split_clash(c, rid, alias, body):
@@ -1361,7 +1366,7 @@ def main(argv=None):
     p = add("post"); p.add_argument("text", nargs="?"); p.add_argument("--to"); p.add_argument("--re", type=int)
     p.add_argument("--kind", choices=KINDS, default="note"); p.add_argument("--wait", action="store_true")
     p.add_argument("--mine", action="store_true"); p.add_argument("--timeout", type=int, default=540)
-    p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0); p.add_argument("--last", type=int, default=0); p.add_argument("--id", type=int, nargs="+")
+    p = add("read"); p.add_argument("--all", action="store_true"); p.add_argument("--max", type=int, default=0); p.add_argument("--last", type=positive); p.add_argument("--id", type=int, nargs="+")
     p = add("wait"); p.add_argument("--timeout", type=int, default=540); p.add_argument("--mine", action="store_true")
     p = add("claim"); p.add_argument("id", nargs="?", default="new"); p.add_argument("--title"); p.add_argument("--status", choices=STATUSES)
     sevs = ["low", "medium", "high", "critical"]
