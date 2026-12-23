@@ -308,7 +308,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
   position and stop, 4 = room closed: stop. wait prints the messages AND marks them read: do not run read after it. wait --mine: wake only on --to you, '@you', 'you:', '@all', any human post and, in posts
-  without --to, your name, a [plan] or a moderator. So use --to for one agent and @all or --to all when everyone must act. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
+  without --to, your name, a [plan], a [relay] or a moderator. So use --to for one agent and @all or --to all when everyone must act. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
 - Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.{work}
 - status: claims, unread, owed replies (status --blocking: only claims that keep the room open). Only the human can close the room: work that is done is not a reason to stop waiting.
@@ -421,14 +421,14 @@ def bosses(c, rid):
 
 def pings(alias, m, mods={}):
     """Does this message address alias? Human posts and '@all'/'everyone:' always do. With --to: that list, '@alias' and
-    'alias:'. Without: moderator posts, plans and any mention of the name (needing '@' once left a whole room asleep)."""
+    'alias:'. Without: moderator posts, plans, relays and any mention of the name (needing '@' once left a whole room asleep)."""
     body, to = m["body"], (m["recipients"] or "").split(",")
     if m["author"] == "human" or mods.get(m["author"]) == "human" or alias in to or "@all" in to or TO_ALL.search(body): return True
     # post() adds human to the list on an @Dev mention: such a post is still a broadcast
     broadcast = to == [""] or (to == ["human"] and AT_HUMAN.search(body))
     # a moderator's question or summary for the human woke every lead with nothing to do; a lead it names still wakes below
     for_human = m["author"] in mods and to == ["human"] and not re.search(r"\bleads\b", body, re.I)
-    if broadcast and (m["author"] in mods or m["kind"] == "plan") and not for_human: return True
+    if broadcast and (m["author"] in mods or m["kind"] in ("plan", "relay")) and not for_human: return True
     n = re.escape(alias)
     return bool(re.search(rf"(?<![\w@])@?{n}(?![\w-])" if broadcast else rf"(?<![\w@])(?:@{n}(?![\w-])|{n}:)", body, re.I))
 
