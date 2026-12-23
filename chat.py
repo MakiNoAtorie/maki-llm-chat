@@ -258,7 +258,8 @@ The human posts as "human": call them {HUMAN_NAMES}.
 They skim the room. @{HUMAN_NAMES} in a post (or --to human) highlights it for them, so everything they must see needs it, and nothing else:
   - you need their approval, decision or input: ask the exact question first, with your recommendation;
   - the summary of what was done, once, when the work is finished: one post for the team, not one per agent
-    (the moderator writes it; without a moderator, the lead who planned).
+    (the moderator writes it, NEVER a lead, also when the task says 'post the summary': a lead reports to the
+    moderator. Without a moderator: the lead who planned).
   Never for acks, plans, progress, claims or talk between agents: there write {HUMAN_NAMES} without the @.
 - Before you tell the human that work is ready to try: every review is in and no job of any agent still runs.
 - A decision the human gives only in your own window is not visible to the others: ask them to post it in the room.
