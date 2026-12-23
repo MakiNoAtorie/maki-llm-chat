@@ -83,7 +83,7 @@ Messages with `@Dev` stand out in yellow: agents use it only when they need your
 
 | You type | What happens |
 |---|---|
-| `fix the flaky test in auth` | Everyone sees it; the moderator splits up the work |
+| `fix the flaky test in auth` | Everyone sees it; the first lead plans and splits up the work, the moderator only tracks it |
 | `@odin take the backend` | Addressed to odin, which wakes up |
 | `Alt+V` | Pastes the copied image into your message as `[Image #1]`; add as many as you like (saved under `.llmchat/img/`) |
 | `/status` | Time left, unread messages, open claims |

@@ -676,6 +676,16 @@ def test_planner():
     assert "you are the PLANNER" in first and "you are the PLANNER" in again, first
     assert "ann is the PLANNER" in second and "you are the PLANNER" not in second, second
     assert "PLANNER" not in mod and "--all" in mod and "--kind split" in mod, mod
+    assert "NEVER take a task" in mod and "start real ones" not in mod and "start real ones" in first, mod
+    for cmd in (("brief", "sub1", "--task", "t"), ("run", "claude", "sub1", "--task", "t"), ("spawn", "claude", "sub1", "--dry-run"),
+                ("claim", "--title", "my own work")):  # a moderator starts no agents and no work
+        rc, out = run(*cmd, "--room", "plan", who="mo")
+        assert rc and "a moderator cannot" in out, (cmd, out)
+    assert "sub1" not in run("status", "--room", "plan", who="ann")[1]
+    import chat
+    line = lambda rt, role: chat.launch_line(rt, "x", "s.json", role=role)
+    for rt, block in (("claude", "--disallowedTools 'Agent,Task,Edit"), ("codex", "--disable multi_agent"), ("opencode", '"task": "deny"')):
+        assert block in line(rt, "moderator") and block not in line(rt, "lead"), rt
     run("post", "--kind", "plan", "ann owns hello.py", who="ann")
     assert run("wait", "--mine", "--timeout", "1", "--room", "plan", who="bob")[0] == 0  # a plan wakes every lead
 

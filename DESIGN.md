@@ -273,7 +273,11 @@ such hook: there only the brief works. A subagent without a brief posts nothing:
 later. The agent joins with `--role moderator`, and `join` then prints the moderator duties after the normal
 rules: track the brief's goals, accept a claim only after the other agent reviewed it and a test ran, enforce one
 writer per file, address with `--to`, nudge silent leads, check `git log` and `status` before challenging,
-never let the room sit idle, and close once every claim is settled and the final summary is posted.
+and close once every claim is settled and the final summary is posted.
+
+Moderators took tasks, repeated orders given to a lead and started the same subagents again (6-qwen4-2 #44-#77). So the duties
+now start with hard limits, and the program enforces them: `brief`, `run`, `spawn` and a new claim are refused for a moderator,
+and its pane starts without subagent tools (Claude and opencode: also without edit tools; Codex has no switch for that).
 
 ## Session review: improve-1 (2026-12-20)
 

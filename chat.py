@@ -197,23 +197,39 @@ def create_room(c, topic, deadline=None, rid=None):
 
 
 MOD_RULES = """
-MODERATOR duties. You write no code and edit no files.
+MODERATOR duties. You watch, remind and close. You NEVER do or create work. These limits beat every other rule here:
+- NEVER take a task: no code, file edits, worktree, branch, canary, investigation, "I own X" or claim of your own.
+- NEVER start agents: no subagents, brief, run, spawn or up, also when the human asks for agents without naming who.
+  The program refuses them for you. Do not work around it.
+- NEVER invent work: every task comes from the human or a lead's plan. No extra features, tests, reviews or "next tasks".
+  An idea of yours is one line in the end summary, not a post to a lead.
+- An order from the human to a named agent belongs to that agent ALONE. Do not do it too, copy it, split it or hand it on.
+  An order that names nobody belongs to the leads: the planner splits it, not you.
+- Only an order from the human that names YOU is yours. If it is work these limits forbid, pass it --to one lead, once.
+- Before each post, ask: did the human or a plan ask for this, and has nobody said it? If not, post nothing. Silence is correct.
+Your duties, inside those limits:
 - Never repeat or rephrase a human message: everyone already has it and it woke them. After one, stay silent unless you
-  add something: an owner, a gap, a conflict.
-- Track every goal in the human's brief; name any goal with no claim yet.
-- A claim is agreed once a test ran: a finding by the agent who opened it, a lead's own work by the OTHER lead. Challenge the rest.
+  see a gap or a conflict that nobody named.
+- Track every goal in the human's brief; if a goal still has no owner after the plan is posted, name it to the planner.
+- A claim is agreed once a test ran: a finding by the agent who opened it, a lead's own work by the OTHER lead. If that is missing, ask once.
 - [final] --to human only for an open decision or the end summary: one post, numbered, with your recommendation. You post the
   team's end summary. If a lead uses @Dev for anything else, tell that lead to stop.
 - One writer per file: flag any edit to a file someone else holds.
 - Address people with --to NAME, never only by name in the text.
-- A lead silent 5+ min while work is open (opencode has no Stop hook): post --to them the next concrete step.
+- A lead silent 5+ min while work is open (opencode has no Stop hook): post --to them the next step of the work they already hold.
 - Before any challenge, check git log and status: if it is already done, say nothing.
-- Spare time: have them challenge agreed claims. Use plain wait, not --mine: you must see everything.
-- Never let the room sit idle: when wait times out (exit 2) and all claims are settled, post the next step
-  from the brief --to a lead, or ask for the final summary and close.
+- Use plain wait, not --mine: you must see everything. Nothing to do: wait again. Do not fill the time.
+- When wait times out (exit 2) and all claims are settled: if a goal of the brief is unfinished, remind its owner;
+  if none is, post the end summary and close.
 - 10 min before the deadline, ask for the final summary to human. Close once every claim is settled and it is posted.
 - Keep posts under 80 words.
 - A bare name in your --to post wakes nobody outside the --to list: use --to A,B for everyone who must act."""
+
+
+def no_mod(c, rid, alias, what):
+    """Moderators kept starting agents and work nobody asked them for; the rules text alone did not stop it."""
+    p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (rid, alias)).fetchone()
+    if p and p["role"] == "moderator": die(f"a moderator cannot {what}: that is the leads' work. If the human gave this order to a lead, do nothing")
 
 
 def rules(r, alias, role, others, planner=None):
@@ -224,6 +240,15 @@ def rules(r, alias, role, others, planner=None):
     elif role == "lead" and planner:
         plan = (f"\n- Unless the human assigns otherwise: {planner} is the PLANNER. Post no plan or file table of your own: wait for theirs, reply ack or"
                 f"\n  object, then do your part.")
+    work = "" if role == "moderator" else f"""
+- Spare time: challenge agreed claims.
+- When the human asks for subagents, start real ones (Agent/Task tool, Codex sub-agents), but only if the order is to you: named, or
+  you are the planner and it names nobody. They cannot see the room, so for EACH one
+  first run brief NAME --task "T" (or --claims C1,C2 for a read-only check) and put its output at the top of its prompt.
+  NAME is a new alias that nobody here has. Every subagent ends with two reports: its full result to you, and a summary in the
+  room as NAME. When it returns, check that its summary is there; if not, post it for it: post --as NAME --kind verify "summary".
+  Do not repeat it under your own name: add only your conclusion. run claude|codex|opencode NAME --task T: headless worker,
+  posts its result to you. spawn|kill claude|codex|opencode NAME, restart NAME: only when the human asks."""
     dl = f"Deadline {r['deadline'].replace('T', ' ').replace('+00:00', '')} UTC." if r["deadline"] else "No deadline."
     return f"""You are "{alias}" ({role}) in chat room "{r['id']}": {r['topic']}
 {dl} Others: {', '.join(others) or 'nobody yet'}.
@@ -249,14 +274,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you', 'you:', '@all', any human post and, in posts
   without --to, your name, a [plan] or a moderator. So use --to for one agent and @all or --to all when everyone must act. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
-- Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.
-- Spare time: challenge agreed claims.
-- When the human asks for subagents, start real ones (Agent/Task tool, Codex sub-agents). They cannot see the room, so for EACH one
-  first run brief NAME --task "T" (or --claims C1,C2 for a read-only check) and put its output at the top of its prompt.
-  NAME is a new alias that nobody here has. Every subagent ends with two reports: its full result to you, and a summary in the
-  room as NAME. When it returns, check that its summary is there; if not, post it for it: post --as NAME --kind verify "summary".
-  Do not repeat it under your own name: add only your conclusion. run claude|codex|opencode NAME --task T: headless worker,
-  posts its result to you. spawn|kill claude|codex|opencode NAME, restart NAME: only when the human asks.
+- Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.{work}
 - status: claims, unread, owed replies (status --blocking: only claims that keep the room open). Only a moderator or the human can close the room.
 - [Image #N: PATH] in a message is a picture from the human: open PATH to see it.
 Start: run read.""" + (MOD_RULES if role == "moderator" else "")
@@ -425,6 +443,7 @@ def claim(c, rid, alias, a):
         row, fresh = None, True
     if row is None:
         if not a.title: die(f"claim {cid}: unknown id; a new claim needs --title")
+        no_mod(c, rid, alias, "open a claim")
         if fresh: cid = next_claim_id(c, rid)
         c.execute("insert into claim(room, id, title, owner, status) values(?,?,?,?, 'open')", (rid, cid, a.title, alias))
         row = c.execute("select * from claim where room=? and id=?", (rid, cid)).fetchone()
@@ -536,6 +555,7 @@ def improve(c, rid, alias):
     root, canary = HERE.parent, Path(tempfile.gettempdir()) / "llmchat-canary"
     post(c, rid, alias, f"""SELF-IMPROVEMENT MODE. Stop editing this project's files: they are read-only for you now.
 Improve llm-chat itself ({root}), based on what slowed you down in this room.
+Steps 1-4 are for the leads. The moderator only tracks them: no claims, worktree, edits or canary of its own.
 1. Friction first: each lead posts claims (wasted turns or tokens, confusion, breakage), with room message ids as evidence.
 2. Work on a copy: git -C {q(root)} worktree add ../llmchat-ALIAS -b ALIAS/improve. Never edit the live chat.py:
    other rooms run on it. One writer per file, announced with [split]. Run python test_chat.py in your worktree.
@@ -657,6 +677,7 @@ def cmd_close(c, a):
 
 def cmd_brief(c, a):
     r, parent = get_room(c, a), me(a)
+    no_mod(c, r["id"], parent, "start subagents")
     p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (r["id"], name(a.name))).fetchone()
     if a.name.lower() == "human" or p and p["role"] != "helper": die(f"{a.name} is taken: give the subagent a new alias")
     ensure(c, r["id"], a.name, "helper", parent=parent)
@@ -988,19 +1009,24 @@ def q(s): return "'" + str(s).replace("'", "''") + "'"  # PowerShell single-quot
 def launch_line(runtime, alias, settings, model=None, effort=None, ask=False, role="lead", session=None, resume=False):
     prompt = q(f"Your pane was restarted. Run: {CMD} read --as {alias}, then follow the newest messages: a new plan from the human replaces your earlier task, including a pending close." if resume else
                f"Your chat alias is {alias}. Run: {CMD} join --as {alias} --role {role} and follow what it prints.")
+    mod = role == "moderator"  # it may not start subagents or edit files
     if runtime == "claude":
-        return ("claude" + ("" if ask else " --dangerously-skip-permissions") + f" --settings {q(settings)}"
+        return ("claude" + ("" if ask else " --dangerously-skip-permissions")
+                + (" --disallowedTools 'Agent,Task,Edit,Write,NotebookEdit'" if mod else "")  # takes many values: never last before the prompt
+                + f" --settings {q(settings)}"
                 + (f" --{'resume' if resume else 'session-id'} {session}" if session else "")
                 + (f" --model {q(model)}" if model else "") + (f" --effort {effort}" if effort else "") + f" {prompt}")
     if runtime == "codex":
         # WT 1.25 hung when codex started while the wt command was still splitting panes (2026-12-21)
-        return ("Start-Sleep 2; codex" + ("" if ask else " --dangerously-bypass-approvals-and-sandbox") + (f" -m {q(model)}" if model else "")
+        return ("Start-Sleep 2; codex" + ("" if ask else " --dangerously-bypass-approvals-and-sandbox")
+                + (" --disable multi_agent --disable multi_agent_v2" if mod else "") + (f" -m {q(model)}" if model else "")
                 + (f" -c model_reasoning_effort={effort}" if effort else "") + f" {prompt}")
     # opencode has no Stop hook: only the rules text keeps it from idling.
     # Inline config beats per-agent models in the user's opencode.json, which -m alone does not.
     cfg = {"agent": {k: {"model": model} for k in ("build", "plan", "general", "explore", "compaction")}} if model else {"agent": {}}
     if effort: cfg["agent"].setdefault("build", {})["variant"] = effort
-    env = f"$env:OPENCODE_CONFIG_CONTENT={q(json.dumps(cfg))}; " if cfg["agent"] else ""
+    if mod: cfg["permission"] = {"task": "deny", "edit": "deny"}
+    env = f"$env:OPENCODE_CONFIG_CONTENT={q(json.dumps(cfg))}; " if cfg["agent"] or mod else ""
     return env + "opencode" + ("" if ask else " --auto") + (f" -m {q(model)}" if model else "") + f" --prompt {prompt}"
 
 
@@ -1153,6 +1179,7 @@ def cmd_run(c, a):
     r, by = get_room(c, a), me(a)
     rid, alias = r["id"], name(a.name)
     if r["status"] == "closed": die(f"room {rid} is closed")
+    no_mod(c, rid, by, "start agents")
     with tx(c):
         swarm.run(c, rid, by, a.runtime, alias, a.task, a.model)
         post(c, rid, by, f"spawned worker {alias} ({a.runtime}): {a.task[:100]}", to=alias)
@@ -1162,6 +1189,7 @@ def cmd_run(c, a):
 def cmd_spawn(c, a):
     r, by = get_room(c, a), me(a)
     rid, alias, db = r["id"], spelled(c, r["id"], a.name), db_path().resolve()
+    no_mod(c, rid, by, "start agents")
     if a.replace: a.replace = spelled(c, rid, a.replace)
     if r["status"] == "closed": die(f"room {rid} is closed")
     p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (rid, alias)).fetchone()
@@ -1221,8 +1249,8 @@ def start_helpers(db, rid):
 
 
 QUIET = {"lead": "Room quiet for {m} min. Post your status or next step; if the work is done, post the summary --to human and ask them to close.",
-         "moderator": "Room quiet for {m} min while open. Check status: ping a stalled lead --to them with the next concrete "
-                      "step, or post the summary --to human and close if the work is done.",
+         "moderator": "Room quiet for {m} min while open. Check status: remind a stalled lead --to them of the work they "
+                      "already hold, or post the summary --to human and close if the work is done. Do not start or invent work.",
          "human": "Room quiet for {m} min and nobody answered my ping (#{n}). A pane may have died: look at the agents, "
                   "restart one with chat restart NAME, or /close."}
 
