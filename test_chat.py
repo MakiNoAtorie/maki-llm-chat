@@ -1012,7 +1012,9 @@ def test_notice():
 def test_freeing():
     import chat
     for body, free in (("done\nrelease", True), ("done\nRelease.", True), ("release", True), ("done\nrelease all", True), ("done\nrelease src/a.py and `b.py`", True),
-                       ("done\nrelease notes updated", False), ("release is ready", False), ("release a.py\nstill testing", False), ("done, release", False)):
+                       ("done\nrelease notes updated", False), ("release is ready", False), ("release a.py\nstill testing", False), ("done, release", False),
+                       ("It parses. release hello.py", True), ("done\nAll green. Release.", True), ("Tested! release src/a.py, b.py.", True),
+                       ("done. release notes in README.md", False), ("Later I will release a.py", False), ("release a.py. Tests still run.", False)):
         assert bool(chat.freeing("verify", body)) == free, body
     assert chat.freeing("split", "release of a.py: done") and not chat.freeing("split", "I own a.py\nrelease")
     say, _ = room_of("fre")
@@ -1088,6 +1090,13 @@ def test_noticed_file_blocked():  # C13
     assert rc == 0 and out.splitlines()[0].isdigit() and "stop it" in out, (rc, out)
     assert "my result" in run("read", "--all", "--room", "nb", who="obs")[1], "the post must survive"
     assert "stop it" in run("notice", who="me", stdin="{}", CHAT_ROOM="nb")[1], "better twice than never"
+
+
+def test_name_in_path():
+    import chat
+    for body, wakes in (("I own llmchat-me/a.py", False), ("me.py is done", False), ("docs/x.me is done", False), ("x-me goes on", False),
+                        ("me goes on", True), ("lead1/me: go", True), ("(me) next", True), ("Ask me.", True), ("@me look", True), ("is it me?", True)):
+        assert chat.pings("me", {"author": "x", "kind": "note", "recipients": None, "body": body}) == wakes, body
 
 
 def run_parts():
