@@ -7,7 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve()
 CMD = f"python '{HERE.as_posix()}'"  # single quotes work in both bash and PowerShell
-KINDS = ["note", "position", "verify", "split", "draft", "plan", "final", "coverage", "claim", "close"]
+KINDS = ["note", "position", "verify", "split", "draft", "plan", "final", "coverage", "claim", "relay", "close"]
 ROLES = ["lead", "helper", "moderator", "human"]
 HUMAN_NAMES = "Dev"  # how agents address the human, whose alias stays "human"
 AT_HUMAN = re.compile(rf"(?<![A-Za-z0-9`])@(?:{HUMAN_NAMES}|human)(?![A-Za-z0-9/`-]|[_.]\w|['’]s)", re.I)
@@ -216,6 +216,8 @@ direct work. These limits beat every other rule here:
 Your duties, inside those limits:
 - Never repeat or rephrase a human message: everyone already has it and it woke them. After one, stay silent unless you
   see a gap or a conflict that nobody named.
+- A lead's [relay] tells what the human said in that lead's window. Never ask the human to repeat it, unless someone wants
+  to merge, push, delete or close on it.
 - Track every goal in the human's brief; if a goal still has no owner after the plan is posted, name it to the planner.
 - A claim is agreed once a test ran: a finding by the agent who opened it, a lead's own work by the OTHER lead. If that is missing, ask once.
 - [final] --to human only for an open decision or the end summary: one post, numbered, with your recommendation. You post the
@@ -291,8 +293,9 @@ They skim the room. @{HUMAN_NAMES} in a post (or --to human) highlights it for t
     Without a moderator: the lead who planned).
   Never for acks, plans, progress, claims or talk between agents: there write {HUMAN_NAMES} without the @.
 - Before you tell the human that work is ready to try: every review is in and no job of any agent still runs.
-- A decision the human gives only in your own window is not visible to the others: ask them to post it in the room.
-  A relayed approval is not an approval.
+- What the human tells you only in your own window, the others cannot see: post it once, in their words, with --kind relay.
+  A relay counts for scope, order, pace and who does what. It is never an approval to merge, push, delete or close, or to
+  touch something outside the task, and it lifts no limit the human posted in the room: for that the human must post here.
 Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 
 - read [--max N | --last N | --all | --id N [N ...]]: unread messages (--max leaves the rest unread; --last N shows the newest N again; --all replays the room; --id re-reads those). post "text" [--to NAME] [--re ID] [--kind {', '.join(KINDS)}] [--wait: then block like wait]; without "text" it reads stdin (use that for multiline text: PowerShell 5.1 splits quoted args)
@@ -300,10 +303,11 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   you get a fresh one, printed. Statuses: {', '.join(STATUSES)}. agreed needs --method ran (a test or command ran); the agent who opened the finding agrees it; a claim about your own work is agreed by the other lead.
   Open or disputed claims keep the room open.{plan}
 - Before editing a file, announce it: post --kind split "I own path/a.py"; each new split replaces your list. Post "release" (all) or
-  "release path/a.py" in a split when done. status lists held files: never edit a file someone else holds.
+  "release path/a.py" in a split when done, or as the last line of your verify post. status lists held files: never edit a file
+  someone else holds. The same works for a shared resource: "I own gpu.lock" before you load the GPU, release it after.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
-  position and stop, 4 = room closed: stop. wait --mine: wake only on --to you, '@you', 'you:', '@all', any human post and, in posts
+  position and stop, 4 = room closed: stop. wait prints the messages AND marks them read: do not run read after it. wait --mine: wake only on --to you, '@you', 'you:', '@all', any human post and, in posts
   without --to, your name, a [plan] or a moderator. So use --to for one agent and @all or --to all when everyone must act. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
 - Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.{work}
@@ -339,13 +343,19 @@ def long_post(body):
     return f"long post ({len(body)} chars): every waiter reads all of it; put detail in a file and post its path." if len(body) > LONG else ""
 
 
+def clip(body, n):
+    """One line of at most about n characters that says when there is more: a lead did only the half it saw."""
+    line = " ".join(body.split())
+    return line if len(line) <= n else f"{line[:n]}... [CUT, {len(line) - n} more characters]"
+
+
 def missed(c, rid, alias):
     """Names the unread messages that address the author of a post: work often goes on for minutes between two reads."""
     mods = bosses(c, rid)
     if mods.get(alias) == "human": return ""
     msgs = [m for m in unread(c, rid, alias) if pings(alias, m, mods)]
     if not msgs: return ""
-    lines = [f"  #{m['id']} {m['author']}: {textwrap.shorten(m['body'], 100, placeholder='...')}" for m in msgs[-3:]]
+    lines = [f"  #{m['id']} {m['author']}: {clip(m['body'], 100)}" for m in msgs[-3:]]
     return f"{len(msgs)} unread message(s) address you, run read, then correct what you posted if needed:\n" + "\n".join(lines)
 
 
@@ -416,7 +426,9 @@ def pings(alias, m, mods={}):
     if m["author"] == "human" or mods.get(m["author"]) == "human" or alias in to or "@all" in to or TO_ALL.search(body): return True
     # post() adds human to the list on an @Dev mention: such a post is still a broadcast
     broadcast = to == [""] or (to == ["human"] and AT_HUMAN.search(body))
-    if broadcast and (m["author"] in mods or m["kind"] == "plan"): return True
+    # a moderator's question or summary for the human woke every lead with nothing to do; a lead it names still wakes below
+    for_human = m["author"] in mods and to == ["human"] and not re.search(r"\bleads\b", body, re.I)
+    if broadcast and (m["author"] in mods or m["kind"] == "plan") and not for_human: return True
     n = re.escape(alias)
     return bool(re.search(rf"(?<![\w@])@?{n}(?![\w-])" if broadcast else rf"(?<![\w@])(?:@{n}(?![\w-])|{n}:)", body, re.I))
 
@@ -457,7 +469,9 @@ def _wait(c, rid, alias, timeout, mine, beat):
         if deadline_passed(r):
             print("deadline passed: post your final position, then stop.")
             return 3
-        if msgs: return 0
+        if msgs:
+            print("(marked read: no read needed)")
+            return 0
         if time.monotonic() >= end:
             print(f"no new messages after {timeout}s: run wait again.")
             return 2
@@ -519,6 +533,15 @@ def claim(c, rid, alias, a):
 RELEASE = re.compile(r"^\s*release\b", re.I)  # only a leading 'release' frees files: 'release notes' must not
 
 
+def freeing(kind, body):
+    """The part of a post that releases files: a split that starts with 'release', or a last verify line with nothing but
+    'release', 'release all' or paths: 'release notes are in a.md' frees nothing."""
+    if kind == "split": return body if RELEASE.search(body) else ""
+    first, *rest = re.split(r"[\s,]+", body.strip().rsplit("\n", 1)[-1].strip(" .`*"))
+    paths = [w.strip("`*") for w in rest if w.lower() not in ("and", "all", "everything")]
+    return " ".join([first, *rest]) if first.lower() == "release" and all(FILE.fullmatch(w) for w in paths) else ""
+
+
 def files_in(body): return [re.sub(r"^(?:\./)+", "", f.replace("\\", "/")) for f in FILE.findall(body)]
 
 
@@ -564,10 +587,11 @@ def split_clash(c, rid, alias, body):
 def held_files(c, rid):
     """Files each author holds: their latest [split] message, less what they released since."""
     held = {}
-    for m in c.execute("select m.author, m.body from message m join participant p on p.room=m.room and p.alias=m.author"
-                       " where m.room=? and m.kind='split' and p.role not in ('moderator', 'human') order by m.id", (rid,)):
+    for m in c.execute("select m.author, m.kind, m.body from message m join participant p on p.room=m.room and p.alias=m.author"
+                       " where m.room=? and m.kind in ('split', 'verify') and p.role not in ('moderator', 'human') order by m.id", (rid,)):
         who, body = m["author"], m["body"]
-        held[who] = released(held.get(who, []), body) if RELEASE.search(body) else own_files(c, rid, who, body)
+        if free := freeing(m["kind"], body): held[who] = released(held.get(who, []), free)
+        elif m["kind"] == "split": held[who] = own_files(c, rid, who, body)
     return held
 
 
@@ -765,10 +789,12 @@ def cmd_brief(c, a):
         if not cl: die(f"no claim {cid}")
         ev = ", ".join(json.loads(cl["evidence"]))
         lines.append(f"- {cl['id']}: {cl['title']}{' (evidence: ' + ev + ')' if ev else ''}")
+    held = "; ".join(f"{who}: {', '.join(dict.fromkeys(f))}" for who, f in held_files(c, r["id"]).items() if f and who != parent)
+    held = f"Held by others, never touch (a .lock is a shared resource, wait until {parent} says it is free): {held}\n" if held else ""
     if not lines: return print(f"""You are "{a.name}", a subagent of {parent} in chat room "{r['id']}": {r['topic']}
 Your task: {a.task or 'the one ' + parent + ' gives below.'}
 Edit only the files {parent} assigned to you. Never push, never close the room, never run wait.
-The room sees nothing unless you post. Post one line when you start, and any blocker:
+{held}The room sees nothing unless you post. Only when you are blocked, before you go on:
   {CMD} post --as {a.name} --room {r['id']} --to {parent} "text"
 Your task is not finished until you did BOTH, in this order:
 1. Post a summary for the whole room, at most 150 words: what you did, files changed or facts found, test results, what is still open:
@@ -986,16 +1012,40 @@ def cmd_statusline():
     print(f"\x1b[48;2;{rgb}m\x1b[38;2;0;0;0m {os.environ.get('CHAT_AS', '?')} \x1b[0m {model}")
 
 
-def cmd_guard(c, a):
-    alias = os.environ.get("CHAT_AS")
-    if not alias or not db_path().exists(): return
-    if not sys.stdin.isatty(): sys.stdin.read()
+def hook_room():
+    """(connection, room, alias) of the agent whose hook runs, or None: no agent, no database or no open room."""
+    alias, rid = os.environ.get("CHAT_AS"), os.environ.get("CHAT_ROOM")
+    if not alias or not db_path().exists(): return None
     c = connect()
-    rid = os.environ.get("CHAT_ROOM")
     q = ("select r.* from room r join participant p on p.room=r.id where p.alias=? and r.status='open'"
          + (" and r.id=?" if rid else "") + " order by r.created desc limit 1")
     r = c.execute(q, (alias, rid) if rid else (alias,)).fetchone()
-    if not r or deadline_passed(r): return
+    return None if not r or deadline_passed(r) else (c, r, alias)
+
+
+def cmd_notice(c, a):
+    """PostToolUse hook: tells an agent in the middle of long work, once per message, what was posted for it."""
+    try: ev = json.loads(sys.stdin.read() or "{}")
+    except ValueError: ev = {}
+    if ev.get("agent_id") or not (found := hook_room()): return  # a subagent cannot act on it, and the lead must still get it
+    c, r, alias = found
+    seen_file = db_path().parent / f"{r['id']}-{alias}.noticed"
+    try: seen = int(seen_file.read_text())
+    except (OSError, ValueError): seen = 0
+    mods = bosses(c, r["id"])
+    if mods.get(alias) == "human": return
+    new = [m for m in unread(c, r["id"], alias) if m["id"] > seen and pings(alias, m, mods)]
+    if not new: return
+    seen_file.write_text(str(new[-1]["id"]))
+    lines = "\n".join(f"#{m['id']} {m['author']}: {clip(m['body'], 300)}" for m in new[-3:])
+    text = f"Chat room {r['id']}: {len(new)} new message(s) for you. Run read before your next step if they change it.\n{lines}"
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
+
+
+def cmd_guard(c, a):
+    if not sys.stdin.isatty(): sys.stdin.read()
+    if not (found := hook_room()): return
+    c, r, alias = found
     if c.execute("select role from participant where room=? and alias=?", (r["id"], alias)).fetchone()[0] == "helper": return  # a one-shot worker must exit
     beat = waiting_file(r["id"], alias)
     if beat.exists() and time.time() - beat.stat().st_mtime < 10: return  # a background wait will wake it
@@ -1225,6 +1275,8 @@ def cmd_restart(c, a):
 def claude_settings(db):
     f = db.parent / "claude-settings.json"
     f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [guard_hook()]}],
+                                       "PostToolUse": [{"matcher": "Bash|PowerShell|Edit|Write",
+                                                        "hooks": [{"type": "command", "command": f'python "{HERE.as_posix()}" notice', "timeout": 30}]}],
                                        "SubagentStop": [{"hooks": [{"type": "command", "command": f'python "{HERE.as_posix()}" substop', "timeout": 30}]}]},
                              "statusLine": {"type": "command", "command": f'python "{HERE.as_posix()}" statusline'}}, indent=2))
     return f
@@ -1428,6 +1480,7 @@ def main(argv=None):
     add("input", help="the window's input box: edit and post messages as the human")
     add("send", help="post one line from stdin as the human: '@name text', /status, /close, /open, /improve")
     add("guard")
+    add("notice", help="Claude PostToolUse hook: shows new messages for a busy agent")
     add("substop", help="Claude SubagentStop hook: posts a subagent's final answer to the room")
     add("statusline", help="Claude status line: the pane's name in its model colour")
     p = add("hooks"); p.add_argument("--install-codex", action="store_true")
@@ -1459,7 +1512,7 @@ def main(argv=None):
         sys.exit(64 if e.code == 2 else e.code)  # 2 means "wait timed out", keep usage errors apart
 
     a.argv = sys.argv[1:] if argv is None else argv
-    if a.cmd in ("guard", "substop"):
+    if a.cmd in ("guard", "notice", "substop"):
         try:
             return globals()["cmd_" + a.cmd](None, a)
         except Exception:
