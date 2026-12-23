@@ -70,7 +70,7 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 | Post | Pings |
 |---|---|
 | with `--to` | the list, and `@name` or `name:` in the body |
-| without `--to` | a moderator post, a `[plan]`, and any mention of the name. An `@Dev` mention adds `human` to the list, but the post stays a broadcast |
+| without `--to` | a moderator post, a `[plan]`, a `[relay]`, and any mention of the name. An `@Dev` mention adds `human` to the list, but the post stays a broadcast; from a moderator it then wakes only leads it names, or all when it says "leads" |
 
 A moderator post to one agent used to wake everyone: about 50 of each lead's 130 wakes in room 3-bbsim.
 A bare name still pings without `--to`, because requiring `@` once left a whole room asleep.
