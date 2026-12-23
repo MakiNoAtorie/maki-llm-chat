@@ -1055,6 +1055,31 @@ def test_relay():  # C10
     assert wake()[0] == 2, "one with --to wakes only those it names"
 
 
+def test_locks():  # C11
+    say, _ = room_of("lk")
+    held = lambda: (re.findall(r"held files: (.*)", run("status", "--room", "lk", who="me")[1]) or [""])[0]
+    say("I own a.py, b.py", "--kind", "split")
+    say("I own gpu.lock", "--kind", "split")
+    say("I own gpu.lock", "--kind", "split")
+    assert held() == "x a.py, b.py, gpu.lock", held()
+    assert "gpu.lock also held by x" in run("post", "I own gpu.lock", "--kind", "split", "--room", "lk", who="me")[1]
+    run("post", "release", "--kind", "split", "--room", "lk", who="me")
+    say("I own c.py", "--kind", "split")
+    assert held() == "x gpu.lock, c.py", f"a new file list replaces the files, not the lock: {held()}"
+    say("measured\nrelease gpu.lock", "--kind", "verify")
+    assert held() == "x c.py", held()
+
+
+def test_noticed_by_post():  # C12
+    say, _ = room_of("np")
+    hook = lambda: run("notice", who="me", stdin="{}", CHAT_ROOM="np")[1]
+    say("stop it", "--to", "me")
+    assert "stop it" in run("post", "done", "--room", "np", who="me")[1]
+    assert hook() == "", "post has just printed it"
+    say("and this", "--to", "me")
+    assert "and this" in hook() and "stop it" not in hook()
+
+
 def run_parts():
     # each part has its own temporary database, so they run at the same time; the slowest start first
     slow = ["main", "test_mine", "test_waits", "test_split_owner"]
