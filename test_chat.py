@@ -683,6 +683,17 @@ def test_planner():
         assert rc and "a moderator cannot" in out, (cmd, out)
     assert "sub1" not in run("status", "--room", "plan", who="ann")[1]
     import chat
+    c, mo = chat.connect(), lambda: run("post", "ann: do X", "--to", "ann", "--room", "plan", who="mo")
+    for text, to, refused in (("fix the bug", (), True), ("@all fix it", (), True), ("sum up", ("--to", "mo"), False), ("fix it", ("--to", "ann"), True)):
+        run("post", text, *to, "--room", "plan", who="human")
+        rc, out = mo()  # the leads think first; what the human asks the moderator is the moderator's
+        assert bool(rc) == refused and ("no lead has answered" in out) == refused, (text, out)
+    run("post", "on it", "--room", "plan", who="ann")
+    assert mo()[0] == 0
+    run("post", "and this", "--room", "plan", who="human")
+    c.execute("update message set ts=? where room='plan' and body='and this'", (chat.iso(chat.now() - chat.timedelta(minutes=6)),))
+    assert mo()[0] == 0  # silent leads may be nudged
+    c.close()
     line = lambda rt, role: chat.launch_line(rt, "x", "s.json", role=role)
     for rt, block in (("claude", "--disallowedTools 'Agent,Task,Edit"), ("codex", "--disable multi_agent"), ("opencode", '"task": "deny"')):
         assert block in line(rt, "moderator") and block not in line(rt, "lead"), rt

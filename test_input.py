@@ -68,6 +68,16 @@ def test_clipboard():
     assert editbox.clipboard() == "héllo\r\n語😀"
 
 
+def test_mouse():
+    e = editbox.Editor(); e.width = 10
+    e.insert("one two three\nab\u8a9ed")  # rows: "one two ", "three", "ab\u8a9ed"
+    for (r, col), want in {(0, 4): 4, (1, 2): 10, (1, 99): 13, (0, 99): 7, (2, 3): 16, (2, 4): 17, (9, 0): 14, (-3, -1): 0}.items():
+        e.point(r, col)
+        assert e.pos == want and e.sel() == (want, want), ((r, col), e.pos, want)
+    e.point(0, 4); e.point(0, 7, drag=True); e.insert("2", typing=True)
+    assert e.text.startswith("one 2 three"), e.text
+
+
 def test_images():
     folder = Path(tempfile.mkdtemp())
     (folder / "2.png").touch()
@@ -165,6 +175,17 @@ def main(part):
             res["draft survives recall + edit"] = (sent("draft", "<c-up>", "<up>", "z", "<c-down>", "2"), "draft2")
             res["sending a recalled one"] = (sent("keep me", "<c-up>", "+"), "draft2+")
             res["  keeps the draft"] = (sent("<c-up>"), "keep me")
+            def mouse(x, y, buttons, flags=0):
+                ev = editbox.MouseEvent(2, 0, x, y, buttons, 0, flags)
+                assert k.WriteConsoleInputW(w.HANDLE(h), ctypes.byref(ev), 1, ctypes.byref(w.DWORD()))
+            keys(h, "click here"); shows(["> click here"])
+            y = screen().index("> click here")
+            mouse(8, y, 1); mouse(8, y, 0); mouse(3, y, 0, 1); time.sleep(0.3)  # moving without a button changes nothing
+            res["a click moves the cursor"] = (sent("X"), "click Xhere")
+            keys(h, "drag this word"); shows(["> drag this word"])
+            y = screen().index("> drag this word")
+            mouse(7, y, 1); mouse(9, y, 1, 1); mouse(11, y, 1, 1); mouse(11, y, 0); time.sleep(0.3)
+            res["a drag selects"] = (sent("a"), "drag a word")
             res["esc"] = (sent("oops", "<esc>", "<c-up>"), "oops")
             res["ctrl+c"] = (sent("oops2", "<c-c>", "<c-up>"), "oops2")
         else:
@@ -211,7 +232,7 @@ if __name__ == "__main__":
         ps = [subprocess.Popen([sys.executable, __file__, part]) for part in ("short", "tall", "units")]
         sys.exit(any([p.wait() for p in ps]))
     if sys.argv[1] == "units":
-        test_rows(); test_editor(); test_images(); test_clipboard()
+        test_rows(); test_editor(); test_mouse(); test_images(); test_clipboard()
         sys.exit(print("ok units"))
     res = main(sys.argv[1])
     bad = {n: v for n, v in res.items() if v[0] != v[1]}

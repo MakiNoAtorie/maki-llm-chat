@@ -278,6 +278,7 @@ and post the final summary once every claim is settled. It never closes the room
 
 Moderators took tasks, repeated orders given to a lead and started the same subagents again (6-qwen4-2 #44-#77). So the duties
 now start with hard limits, and the program enforces them: `brief`, `run`, `spawn` and a new claim are refused for a moderator,
+a post is refused until a lead has answered the newest human message (5 minutes at most; not when that message was for the moderator),
 and its pane starts without subagent tools (Claude and opencode: also without edit tools; Codex has no switch for that).
 
 ## Session review: improve-1 (2026-12-20)
