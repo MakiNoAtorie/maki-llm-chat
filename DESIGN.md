@@ -74,6 +74,7 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 
 A moderator post to one agent used to wake everyone: about 50 of each lead's 130 wakes in room 3-bbsim.
 A bare name still pings without `--to`, because requiring `@` once left a whole room asleep.
+The first lead also wakes on a `[final]` and on every post to the human: it keeps the human informed in its own pane.
 
 ## Commands
 
@@ -201,7 +202,7 @@ Pieces:
   already per folder (`.llmchat/`), so each project keeps its own rooms.
 - Picker: stdlib only. Windows Python has no curses, so a small `msvcrt` + ANSI loop (arrows, space, enter).
   Choices come from a small config file (runtime, model, effort per entry); the last selection is remembered.
-- N panes (built): `window_cmd` puts the chat on the left half and the agents, moderator last, on the right half in columns of at most 3. Panes are
+- N panes (built): `window_cmd` puts the chat on the left half and the first agent across the top of the right half, the others, moderator last, below it in columns. Panes are
   reached by tree order only (`move-focus first` / `nextInOrder`): `move-focus up/left` needs positions wt has not
   laid out yet inside one command, pane ids restart at 0 only in a new window (a new tab continues them), and
   `previousInOrder` does nothing there.
@@ -277,6 +278,7 @@ and post the final summary once every claim is settled. It never closes the room
 
 Moderators took tasks, repeated orders given to a lead and started the same subagents again (6-qwen4-2 #44-#77). So the duties
 now start with hard limits, and the program enforces them: `brief`, `run`, `spawn` and a new claim are refused for a moderator,
+a post is refused until a lead has answered the newest human message (5 minutes at most; not when that message was for the moderator),
 and its pane starts without subagent tools (Claude and opencode: also without edit tools; Codex has no switch for that).
 
 ## Session review: improve-1 (2026-12-20)

@@ -79,12 +79,23 @@ class Editor:
         r = self.row(rs, self.pos)
         goal = span(self.text[rs[r][0]:self.pos]) if self.goal is None else self.goal
         if 0 <= r + step < len(rs):
-            a, b = rs[r + step]
-            if r + step + 1 < len(rs) and rs[r + step + 1][0] == b: b -= 1  # b itself is on the next row
-            p = a
-            while p < b and span(self.text[a:p + 1]) <= goal: p += 1
-            self.pos = p
+            self.pos = self.spot(rs, r + step, goal)
         self.goal = goal
+
+    def spot(self, rs, r, col):
+        """The text position at a column of a row."""
+        a, b = rs[r]
+        if r + 1 < len(rs) and rs[r + 1][0] == b: b -= 1  # b itself is on the next row
+        p = a
+        while p < b and span(self.text[a:p + 1]) <= col: p += 1
+        return p
+
+    def point(self, r, col, drag=False):
+        """Mouse: a click puts the cursor there, a drag selects from the click."""
+        rs = rows(self.text, self.width)
+        self.pos = self.spot(rs, min(max(r, 0), len(rs) - 1), col)
+        if not drag or self.anchor is None: self.anchor = self.pos
+        self.goal, self.typing = None, False
 
     def key(self, name, ctrl=False, shift=False):
         t, p = self.text, self.pos
@@ -124,6 +135,14 @@ class KeyEvent(ctypes.Structure):
                 ("ch", w.WCHAR), ("state", w.DWORD)]
 
 
+class MouseEvent(ctypes.Structure):  # as large as KeyEvent: both are read from the same record
+    _fields_ = [("type", w.WORD), ("pad", w.WORD), ("x", w.SHORT), ("y", w.SHORT), ("buttons", w.DWORD), ("state", w.DWORD), ("flags", w.DWORD)]
+
+
+class ScreenInfo(ctypes.Structure):
+    _fields_ = [("size", w._COORD), ("cursor", w._COORD), ("attr", w.WORD), ("window", w.SMALL_RECT), ("max", w._COORD)]
+
+
 def clipboard(text=None):
     """Read the clipboard text, or set it."""
     u, k = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
@@ -152,13 +171,14 @@ def clipboard(text=None):
         u.CloseClipboard()
 
 
-def type_into(pid, text):
-    """Type TEXT and Enter into the console of the pane shell PID. False if the program it ran has exited.
+def type_into(pid, text, shell=False):
+    """Type TEXT and Enter into the console of the pane shell PID. False if the program it ran has exited
+    (with shell: if it still runs, since the text is for the shell).
     Run it in a process of its own: it leaves its console."""
     k = ctypes.WinDLL("kernel32")
     k.CreateFileW.restype = w.HANDLE
     k.FreeConsole()
-    if not k.AttachConsole(pid) or k.GetConsoleProcessList((w.DWORD * 8)(), 8) < 3: return False  # the shell and this process
+    if not k.AttachConsole(pid) or (k.GetConsoleProcessList((w.DWORD * 8)(), 8) < 3) != shell: return False  # 2: the shell and this process
     h = k.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None)
     raw = text.encode("utf-16-le")
     keys = [(0, chr(int.from_bytes(raw[i:i + 2], "little"))) for i in range(0, len(raw), 2)]
@@ -183,7 +203,7 @@ class Box(Editor):
         self.k = ctypes.WinDLL("kernel32")
         self.k.GetStdHandle.restype = w.HANDLE
         self.hin, self.hout = (w.HANDLE(self.k.GetStdHandle(w.DWORD(n))) for n in (-10, -11))
-        self.top, self.cy, self.size, self.high = 0, 0, None, ""
+        self.top, self.cy, self.size, self.high, self.held = 0, 0, None, "", 0
         self.k.SetConsoleMode(self.hout, 7)  # ANSI codes
 
     def save(self):
@@ -198,14 +218,30 @@ class Box(Editor):
         except OSError: pass  # tried again at the next pause
 
     def pending(self, ms=0):
-        """Is a key press waiting? Drops other events."""
-        ev, n = KeyEvent(), w.DWORD()
-        while self.k.WaitForSingleObject(self.hin, ms) == 0:
+        """Is a key press waiting? Handles mouse events and drops the others."""
+        ev, n, end = KeyEvent(), w.DWORD(), time.monotonic() + ms / 1000
+        while self.k.WaitForSingleObject(self.hin, max(0, int((end - time.monotonic()) * 1000))) == 0:
             self.k.PeekConsoleInputW(self.hin, ctypes.byref(ev), 1, ctypes.byref(n))
             if not n.value: return False
             if ev.type == 1 and (ev.down or (ev.vk == 18 and ev.ch != "\0")): return True  # 18: Alt+numpad gives its char on release
             self.k.ReadConsoleInputW(self.hin, ctypes.byref(ev), 1, ctypes.byref(n))
+            if ev.type == 2: self.mouse(MouseEvent.from_buffer(ev))
+            if ms and time.monotonic() >= end: break  # a moving mouse must not hold up Enter or the save
         return False
+
+    def mouse(self, m):
+        held, self.held = self.held, m.buttons & 3
+        if m.flags not in (0, 1, 2): return  # wheel
+        if 1 in (held, self.held):  # press, drag or release
+            info = ScreenInfo()
+            self.k.GetConsoleScreenBufferInfo(self.hout, ctypes.byref(info))
+            self.point(self.top + m.y - (info.cursor.Y - self.cy), m.x - 2, drag=held == 1)
+        elif self.held == 2 and not held:  # right button, as in the terminal: copy the selection, else paste
+            a, b = self.sel()
+            if a != b: clipboard(self.text[a:b]); self.anchor = None
+            else: self.insert(clipboard())
+        else: return
+        self.draw()
 
     def draw(self):
         size = shutil.get_terminal_size()
@@ -231,7 +267,7 @@ class Box(Editor):
 
     def read(self):
         """Edit until Enter; returns the text. Enter in the middle or at the end of a burst of keys is a pasted line break."""
-        self.k.SetConsoleMode(self.hin, 0xC0)  # raw keys (ctrl+c too), mouse selection stays
+        self.k.SetConsoleMode(self.hin, 0x90)  # raw keys (ctrl+c too) and mouse events
         self.k.SetConsoleMode(self.hout, 7)
         self.cy = 0
         self.draw()
@@ -282,4 +318,4 @@ class Box(Editor):
             last = time.monotonic()
 
 
-if __name__ == "__main__": sys.exit(not type_into(int(sys.argv[1]), sys.argv[2]))
+if __name__ == "__main__": sys.exit(not type_into(int(sys.argv[1]), sys.argv[2], len(sys.argv) > 3))

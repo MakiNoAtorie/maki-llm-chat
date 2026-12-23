@@ -197,7 +197,13 @@ def create_room(c, topic, deadline=None, rid=None):
 
 
 MOD_RULES = """
-MODERATOR duties. You watch and remind. You NEVER do or create work. These limits beat every other rule here:
+MODERATOR duties. You are the room's SECRETARY: you keep track and nudge. You are not a manager. You NEVER do, create or
+direct work. These limits beat every other rule here:
+- NEVER interpret the human's messages for the others: no orders, plans, steps, solutions or "the human wants X" from you. The
+  leads read the same message. They think about it, decide what it means and how to do it, and ask the human if it is unclear.
+  The program refuses your posts until a lead has answered a human message. Do not work around it: wait.
+- A nudge is one short question about something already open ("hera: C3 is still open, what is left?"). It never says how
+  to do it. Nudge only when a point is still undecided, a task is unfinished or someone owes an answer, and nobody is on it.
 - NEVER take a task: no code, file edits, worktree, branch, canary, investigation, "I own X" or claim of your own.
 - NEVER start agents: no subagents, brief, run, spawn or up, also when the human asks for agents without naming who.
   The program refuses them for you. Do not work around it.
@@ -205,7 +211,7 @@ MODERATOR duties. You watch and remind. You NEVER do or create work. These limit
   An idea of yours is one line in the end summary, not a post to a lead.
 - An order from the human to a named agent belongs to that agent ALONE. Do not do it too, copy it, split it or hand it on.
   An order that names nobody belongs to the leads: the planner splits it, not you.
-- Only an order from the human that names YOU is yours. If it is work these limits forbid, pass it --to one lead, once.
+- Only an order from the human that names YOU is yours. If it is work these limits forbid, pass their exact words --to one lead, once.
 - Before each post, ask: did the human or a plan ask for this, and has nobody said it? If not, post nothing. Silence is correct.
 Your duties, inside those limits:
 - Never repeat or rephrase a human message: everyone already has it and it woke them. After one, stay silent unless you
@@ -234,14 +240,37 @@ def no_mod(c, rid, alias, what):
     if p and p["role"] == "moderator": die(f"a moderator cannot {what}: that is the leads' work. If the human gave this order to a lead, do nothing")
 
 
+def planner_of(c, rid):
+    """The first lead: plans the work and keeps the human informed in its own pane."""
+    p = c.execute("select alias from participant where room=? and role='lead' order by rowid limit 1", (rid,)).fetchone()
+    return p and p["alias"]
+
+
+def too_soon(c, rid, alias):
+    """Moderators read a human message, got it wrong and gave orders before the leads could think. Id of the message no lead answered yet."""
+    m = c.execute("select m.* from message m join participant p on p.room=m.room and p.alias=m.author"
+                  " where m.room=? and p.role='human' order by m.id desc limit 1", (rid,)).fetchone()
+    if not m or now() - datetime.fromisoformat(m["ts"]) > timedelta(minutes=5): return None  # silent leads need the nudge
+    if pings(alias, dict(m, author=""), {}) and not TO_ALL.search(m["body"]) and m["recipients"] != "@all": return None  # the human asked the moderator
+    done = c.execute("select 1 from message m join participant p on p.room=m.room and p.alias=m.author"
+                     " where m.room=? and m.id>? and p.role='lead'", (rid, m["id"])).fetchone()
+    return None if done else m["id"]
+
+
 def rules(r, alias, role, others, planner=None):
     plan = ""
     if role == "lead" and planner == alias:
         plan = ("\n- Unless the human assigns otherwise or a plan exists: you are the PLANNER. Post ONE plan (--kind plan)"
-                "\n  with one owner per file, then start your part: do not wait for acks. Change it only on an objection.")
+                "\n  with one owner per file, then start your part: do not wait for acks. Change it only on an objection."
+                f"\n- You keep {HUMAN_NAMES} informed in YOUR OWN WINDOW: write it as your normal reply there, never as a post. When you wake to news"
+                f"\n  (a result, a blocker, a question for {HUMAN_NAMES}, the room closed), write a short summary in plain words before you wait again: what is done,"
+                f"\n  who does what, what is stuck, and what {HUMAN_NAMES} must decide, also when an agent forgot to @ them. Nothing new: write nothing."
+                f"\n  {HUMAN_NAMES} also asks you there what something means or how the work goes: check read and status, answer there, do not post the"
+                f"\n  question or the answer, then go on with your work and your wait. This changes nothing about your other duties.")
     elif role == "lead" and planner:
         plan = (f"\n- Unless the human assigns otherwise: {planner} is the PLANNER. Post no plan or file table of your own: wait for theirs, reply ack or"
-                f"\n  object, then do your part.")
+                f"\n  object, then do your part."
+                f"\n- When you finish a part, are blocked or need a decision, say so in a post --to {planner}: they keep {HUMAN_NAMES} informed.")
     work = "" if role == "moderator" else f"""
 - Spare time: challenge agreed claims.
 - When the human asks for subagents, start real ones (Agent/Task tool, Codex sub-agents), but only if the order is to you: named, or
@@ -258,8 +287,8 @@ The human posts as "human": call them {HUMAN_NAMES}.
 They skim the room. @{HUMAN_NAMES} in a post (or --to human) highlights it for them, so everything they must see needs it, and nothing else:
   - you need their approval, decision or input: ask the exact question first, with your recommendation;
   - the summary of what was done, once, when the work is finished: one post for the team, not one per agent
-    (the moderator writes it, NEVER a lead, also when the task says 'post the summary': a lead reports to the
-    moderator. Without a moderator: the lead who planned).
+    (the moderator writes it, NEVER a lead, also when the task says 'post the summary'.
+    Without a moderator: the lead who planned).
   Never for acks, plans, progress, claims or talk between agents: there write {HUMAN_NAMES} without the @.
 - Before you tell the human that work is ready to try: every review is in and no job of any agent still runs.
 - A decision the human gives only in your own window is not visible to the others: ask them to post it in the room.
@@ -299,8 +328,7 @@ def cmd_join(c, a):
               "on conflict(room, alias) do update set role=excluded.role, runtime=coalesce(excluded.runtime, runtime)",
               (r["id"], alias, a.role, a.runtime))
     others = [p["alias"] for p in c.execute("select alias from participant where room=? and alias!=?", (r["id"], alias))]
-    planner = c.execute("select alias from participant where room=? and role='lead' order by rowid limit 1", (r["id"],)).fetchone()
-    print(rules(r, alias, a.role, others, planner and planner[0]))
+    print(rules(r, alias, a.role, others, planner_of(c, r["id"])))
     if seen: print(f"You joined before: {seen} messages are already marked read. If you do not remember them, run read --last 20 (read --all replays the whole room).")
 
 
@@ -330,6 +358,8 @@ def cmd_post(c, a):
         if a.kind == "close" and role in ("moderator", "human"):  # the human's [close] post is the close, a moderator's is refused; a lead's stays a plain marker
             close(c, r["id"], alias, body, False)
             return print("closed")
+        if role == "moderator" and (n := too_soon(c, r["id"], alias)):
+            die(f"not posted: no lead has answered the human's message #{n} yet. It is for them to read and decide. Run wait")
         to = ",".join(name(t.strip(), "recipient") for t in a.to.split(",")) if a.to else None
         warn = split_clash(c, r["id"], alias, body) if a.kind == "split" and alias != "human" else ""
         lost = unknown(c, r["id"], to)
@@ -405,6 +435,8 @@ def wait_loop(c, rid, alias, timeout, mine=False):
 
 def _wait(c, rid, alias, timeout, mine, beat):
     end = time.monotonic() + (timeout if timeout > 0 else float("inf"))
+    informs = planner_of(c, rid) == alias  # also wakes on what the human should hear about
+    mine_ = lambda m: pings(alias, m, mods) or informs and (m["kind"] == "final" or "human" in (m["recipients"] or "").split(","))
     while True:
         mods = bosses(c, rid)  # read again each time: a moderator can join during the wait
         try: beat.touch()  # heartbeat: guard lets an agent with a live wait go idle
@@ -412,12 +444,12 @@ def _wait(c, rid, alias, timeout, mine, beat):
         r = c.execute("select * from room where id=?", (rid,)).fetchone()
         msgs = unread(c, rid, alias)
         over = r["status"] == "closed" or deadline_passed(r)  # the last batch is printed whoever it addresses
-        if mine and not over and not any(pings(alias, m, mods) for m in msgs):
+        if mine and not over and not any(mine_(m) for m in msgs):
             msgs = []  # --mine filters the wake, not the delivery: on a ping, deliver everything unread
         if msgs:  # idle polls stay read-only
             with tx(c):  # read again under the lock: a second wait of this alias must not print them too
                 msgs = unread(c, rid, alias)
-                deliver(c, rid, alias, msgs, (lambda m: not pings(alias, m, mods)) if mine else (lambda m: False))
+                deliver(c, rid, alias, msgs, (lambda m: not mine_(m)) if mine else (lambda m: False))
         # terminal state wins over new messages, so steady traffic cannot run past the deadline
         if r["status"] == "closed":
             print("room closed: stop.")
@@ -630,6 +662,7 @@ def wake(c, rid, aliases):
     live = [x for x in aliases if options(db, rid, x) is not None]
     if not live: return
     roles = dict(c.execute("select alias, role from participant where room=? order by rowid", (rid,)).fetchall())
+    live.sort(key=list(roles).index)  # the first lead gets the big pane again
     human = next((x for x, role in roles.items() if role == "human"), "human")
     if os.environ.get("CHAT_AS") in (*live, human):
         outside(db, "wake", *live, "--room", rid)
@@ -667,17 +700,25 @@ def running(pid_file):
 
 
 def rouse(c, rid):
-    """Wake the agents of a reopened room in the panes they still have; only the ones that exited are relaunched."""
+    """Wake the agents of a reopened room in the panes they still have, so the layout stays. An agent that exited starts
+    again in its own pane; only one whose pane is gone gets a new one."""
     db = db_path().resolve()
     agents = [r["alias"] for r in c.execute("select alias from participant where room=? and role in ('lead', 'moderator')", (rid,))]
-    typing = {}
+    typing, pids = {}, {}
+    enter = lambda x, *args: subprocess.Popen([sys.executable, str(HERE.with_name("editbox.py")), str(pids[x]), *args],
+                                              creationflags=subprocess.CREATE_NO_WINDOW)
     for x in agents:
         if pid := running(db.parent / f"{rid}-{x}.pid"):
-            text = f"The room was reopened. Run: {CMD} read --as {x} --room {rid}, then keep waiting for messages as before."
-            typing[x] = subprocess.Popen([sys.executable, str(HERE.with_name("editbox.py")), str(pid), text],
-                                         creationflags=subprocess.CREATE_NO_WINDOW)
+            pids[x] = pid
+            typing[x] = enter(x, f"The room was reopened. Run: {CMD} read --as {x} --room {rid}, then keep waiting for messages as before.")
         else: (db.parent / f"{rid}-{x}.pid").unlink(missing_ok=True)  # kill must not hit a reused pid
     woken = [x for x, p in typing.items() if p.wait() == 0]
+    again = {}
+    for x in pids:
+        if x not in woken and options(db, rid, x) is not None:
+            resume_pane(db, rid, x)  # writes the script
+            again[x] = enter(x, f"& {q(db.parent / f'{rid}-{x}.ps1')}", "shell")
+    woken += [x for x, p in again.items() if p.wait() == 0]
     gone = [x for x in agents if x not in woken and options(db, rid, x) is not None]
     if woken: print(f"woke {', '.join(woken)} in place")
     if not woken: return wake(c, rid, gone)
@@ -702,7 +743,7 @@ def cmd_improve(c, a):
     with tx(c):
         woken = improve(c, rid, alias)
     print(f"self-improvement mode posted in {rid}" + (": room reopened for 2 hours" if woken else ""))
-    wake(c, rid, woken)
+    if woken: rouse(c, rid)
 
 
 def cmd_close(c, a):
@@ -785,7 +826,7 @@ def say(c, rid, alias, line):
         elif line == "/improve":
             with tx(c):
                 woken = improve(c, rid, alias)
-            wake(c, rid, woken)  # after the commit: relaunched agents must find the room open
+            if woken: rouse(c, rid)  # after the commit: the agents must find the room open
         elif line == "/open":
             with tx(c):
                 reopen(c, rid, alias)
@@ -1246,22 +1287,23 @@ def cmd_spawn(c, a):
 
 
 def window_cmd(db, rid, agents, mod=None, ask=False, me="human", ap=None):
-    """wt command for a room: chat feed and input on the left half, agents (moderator last) on the right half
-    in columns of at most 3 rows. The window is named after the room so spawn can add panes to it later."""
+    """wt command for a room: chat feed and input on the left half, agents on the right half: the first
+    one (it keeps the human informed) across the top, the others (moderator last) below it in columns. The window is named after the room so spawn can add panes to it later."""
     ap = ap or (lambda x: agent_pane(db, rid, x["alias"], x["runtime"], x.get("model"), x.get("effort"), ask, x.get("role", "lead")))
     split = lambda d, k, x: [";", "split-pane", d, "-s", f"{k / (k + 1):.3f}", *ap(x)]  # new pane takes k/(k+1): equal parts
-    agents = agents + ([mod] if mod else [])
-    n = len(agents); cols = -(-n // 3)
+    first, *agents = agents + ([mod] if mod else [])
+    n = len(agents); cols = max(-(-n // 3), min(3, -(-n // 2)))  # 2 rows each, and 3 only past 3 columns
     sizes = [n // cols + (i < n % cols) for i in range(cols)]
     starts = [sum(sizes[:i]) for i in range(cols)]
     cmd = ["wt", "-w", rid, "new-tab", *pane(db, rid, me, f"python {q(HERE)} ui --feed"),
-           ";", "split-pane", "-V", "-s", "0.5", *ap(agents[0])]
+           ";", "split-pane", "-V", "-s", "0.5", *ap(first)]
+    if agents: cmd += [";", "split-pane", "-H", "-s", "0.4" if n == 1 else "0.5", *ap(agents[0])]
     # Panes are reached by tree order (first, nextInOrder): ids only start at 0 in a new window, not in a new tab,
     # and up/left need positions wt has not laid out yet. Each column start splits off the one before it, so the
-    # order is feed, column 0 start, column 1 start, ...; columns fill from the last one so earlier starts keep their place.
+    # order is feed, first agent, column 0 start, column 1 start, ...; columns fill from the last one so earlier starts keep their place.
     for i in range(1, cols): cmd += split("-V", cols - i, agents[starts[i]])
     for i in reversed(range(cols)):
-        if i < cols - 1: cmd += [";", "move-focus", "first"] + [";", "move-focus", "nextInOrder"] * (i + 1)
+        if i < cols - 1: cmd += [";", "move-focus", "first"] + [";", "move-focus", "nextInOrder"] * (i + 2)
         for j in range(1, sizes[i]): cmd += split("-H", sizes[i] - j, agents[starts[i] + j])
     # 0.4: wt silently drops a split smaller than about 3 rows, and 0.25 of a default window was
     # the input pane splits off the feed and keeps the focus

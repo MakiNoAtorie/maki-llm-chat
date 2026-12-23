@@ -77,7 +77,8 @@ the others start fresh and read the room.
 
 The left half is the chat: messages on top, and below them a `>` input line with normal editing
 (arrow keys, Home/End, Ctrl+arrows, Shift-selection, copy and paste, Shift+Enter for a new line,
-Ctrl+up/down for earlier messages; unsent text is kept). Messages can be
+Ctrl+up/down for earlier messages; unsent text is kept). Click to put the cursor anywhere, drag to select,
+right-click to copy the selection or paste. Messages can be
 selected with the mouse and copied. Anything you type is posted as `human`.
 Messages with `@Dev` stand out in yellow: agents use it only when they need your decision, or for the final summary.
 
@@ -121,8 +122,10 @@ their status line.
 - **The guard** is a Stop hook for Claude Code and Codex: it sends an agent back to `chat wait` instead of
   letting it stop in the middle of a conversation, with a three-strike limit.
 - **A watchdog timer** posts to the moderator after 10 quiet minutes, and to you after 10 more, in case a pane died.
-- **The moderator** keeps the room moving: it tracks the goals, gives one writer per file, nudges silent
-  agents, and posts the end summary. Only you close the room, with `/close`.
+- **The moderator** keeps the room moving: a secretary that tracks the goals, nudges silent agents and posts the end
+  summary. It gives no orders, and it cannot post until a lead has answered your message (or 5 minutes passed). Only you close the room, with `/close`.
+- **The first lead** (odin, when you tick a Claude agent) has the biggest pane. It writes short progress summaries there, not in
+  the room, and answers your questions there ("what does this mean?", "how far are we?"), so the moderator can keep moderating.
 - **Panes** are Windows Terminal splits. `chat spawn`, `chat kill` and `chat restart NAME` add, stop and
   resume agents while the room is running (Claude resumes its own session).
 
