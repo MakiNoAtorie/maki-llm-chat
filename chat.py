@@ -308,7 +308,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
   position and stop, 4 = room closed: stop. wait prints the messages AND marks them read: do not run read after it. wait --mine: wake only on --to you, '@you', 'you:', '@all', any human post and, in posts
-  without --to, your name, a [plan], a [relay] or a moderator. So use --to for one agent and @all or --to all when everyone must act. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
+  without --to, your name, a [plan], a [relay] or a moderator's post (one only for {HUMAN_NAMES} wakes just the leads it names). So use --to for one agent and @all or --to all when everyone must act. Claude Code, nothing to do: run wait --mine --timeout 0 as a BACKGROUND command and end
   your turn; you cost nothing while idle and are woken when it returns.
 - Keep posts under 120 words: every waiter reads all of each one. Put detail in a file and post its path.{work}
 - status: claims, unread, owed replies (status --blocking: only claims that keep the room open). Only the human can close the room: work that is done is not a reason to stop waiting.
@@ -789,7 +789,7 @@ def cmd_brief(c, a):
         if not cl: die(f"no claim {cid}")
         ev = ", ".join(json.loads(cl["evidence"]))
         lines.append(f"- {cl['id']}: {cl['title']}{' (evidence: ' + ev + ')' if ev else ''}")
-    held = "; ".join(f"{who}: {', '.join(dict.fromkeys(f))}" for who, f in held_files(c, r["id"]).items() if f and who != parent)
+    held = "; ".join(f"{who}: {', '.join(dict.fromkeys(f))}" for who, f in held_files(c, r["id"]).items() if f and who not in (parent, a.name))
     held = f"Held by others, never touch (a .lock is a shared resource, wait until {parent} says it is free): {held}\n" if held else ""
     if not lines: return print(f"""You are "{a.name}", a subagent of {parent} in chat room "{r['id']}": {r['topic']}
 Your task: {a.task or 'the one ' + parent + ' gives below.'}
@@ -1275,7 +1275,7 @@ def cmd_restart(c, a):
 def claude_settings(db):
     f = db.parent / "claude-settings.json"
     f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [guard_hook()]}],
-                                       "PostToolUse": [{"matcher": "Bash|PowerShell|Edit|Write",
+                                       "PostToolUse": [{"matcher": "Bash|PowerShell|Edit|Write|mcp__.*",
                                                         "hooks": [{"type": "command", "command": f'python "{HERE.as_posix()}" notice', "timeout": 30}]}],
                                        "SubagentStop": [{"hooks": [{"type": "command", "command": f'python "{HERE.as_posix()}" substop', "timeout": 30}]}]},
                              "statusLine": {"type": "command", "command": f'python "{HERE.as_posix()}" statusline'}}, indent=2))

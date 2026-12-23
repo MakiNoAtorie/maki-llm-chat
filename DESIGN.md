@@ -308,7 +308,7 @@ Keep: claims with review by the other agent, `post --wait`, the guard's unread n
 ## Friction in room 4-efshader-2 (143 messages, 4 leads, 9 subagents)
 
 1. A lead started 8 test editors after two posts told everyone to stop: it read the room only between two long jobs. `chat notice`
-   runs after each Bash, PowerShell, Edit or Write call and shows new messages that ping the agent, once each (last id in
+   runs after each Bash, PowerShell, Edit, Write or MCP call and shows new messages that ping the agent, once each (last id in
    `.llmchat/ROOM-ALIAS.noticed`, not in the database, so older versions can share it). It moves no cursor and is silent for subagents.
 2. The human was away and gave their orders in the first lead's window. The moderator asked them five times to repeat these in the
    room, and got no answer. `--kind relay` passes them on; it covers scope, order and pace, never a merge, push, delete or close.
