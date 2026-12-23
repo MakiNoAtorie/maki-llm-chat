@@ -355,7 +355,7 @@ def missed(c, rid, alias):
     if mods.get(alias) == "human": return ""
     msgs = [m for m in unread(c, rid, alias) if pings(alias, m, mods)]
     if not msgs: return ""
-    noticed_file(rid, alias).write_text(str(msgs[-1]["id"]))  # the hook after this very call would repeat them
+    set_noticed(rid, alias, msgs[-1]["id"])  # the hook after this very call would repeat them
     lines = [f"  #{m['id']} {m['author']}: {clip(m['body'], 100)}" for m in msgs[-3:]]
     return f"{len(msgs)} unread message(s) address you, run read, then correct what you posted if needed:\n" + "\n".join(lines)
 
@@ -436,6 +436,11 @@ def pings(alias, m, mods={}):
 
 def waiting_file(rid, alias): return db_path().parent / f"{rid}-{alias}.waiting"
 def noticed_file(rid, alias): return db_path().parent / f"{rid}-{alias}.noticed"
+
+
+def set_noticed(rid, alias, mid):
+    try: noticed_file(rid, alias).write_text(str(mid))
+    except OSError: pass  # locked: a repeated hint is better than a lost post
 
 
 def wait_loop(c, rid, alias, timeout, mine=False):
@@ -1034,14 +1039,13 @@ def cmd_notice(c, a):
     except ValueError: ev = {}
     if ev.get("agent_id") or not (found := hook_room()): return  # a subagent cannot act on it, and the lead must still get it
     c, r, alias = found
-    seen_file = noticed_file(r["id"], alias)
-    try: seen = int(seen_file.read_text())
+    try: seen = int(noticed_file(r["id"], alias).read_text())
     except (OSError, ValueError): seen = 0
     mods = bosses(c, r["id"])
     if mods.get(alias) == "human": return
     new = [m for m in unread(c, r["id"], alias) if m["id"] > seen and pings(alias, m, mods)]
     if not new: return
-    seen_file.write_text(str(new[-1]["id"]))
+    set_noticed(r["id"], alias, new[-1]["id"])
     lines = "\n".join(f"#{m['id']} {m['author']}: {clip(m['body'], 300)}" for m in new[-3:])
     text = f"Chat room {r['id']}: {len(new)} new message(s) for you. Run read before your next step if they change it.\n{lines}"
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
