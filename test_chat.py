@@ -732,7 +732,7 @@ def test_planner():
     mod = run("join", "--room", "plan", "--role", "moderator", who="mo")[1]
     again = run("join", "--room", "plan", who="ann")[1]  # rejoin keeps the planner
     assert "you are the PLANNER" in first and "you are the PLANNER" in again, first
-    assert "YOUR OWN WINDOW" in first and "YOUR OWN WINDOW" not in second + mod and "--to ann: they keep" in second, first
+    assert "YOUR OWN WINDOW" in first and "separate and always allowed" in first and "YOUR OWN WINDOW" not in second + mod and "--to ann: they keep" in second, first
     assert "ann is the PLANNER" in second and "you are the PLANNER" not in second, second
     assert "PLANNER" not in mod and "--all" in mod and "--kind split" in mod, mod
     assert "NEVER take a task" in mod and "start real ones" not in mod and "start real ones" in first, mod

@@ -266,7 +266,7 @@ def rules(r, alias, role, others, planner=None):
                 f"\n  (a result, a blocker, a question for {HUMAN_NAMES}, the room closed), write a short summary in plain words before you wait again: what is done,"
                 f"\n  who does what, what is stuck, and what {HUMAN_NAMES} must decide, also when an agent forgot to @ them. Nothing new: write nothing."
                 f"\n  {HUMAN_NAMES} also asks you there what something means or how the work goes: check read and status, answer there, do not post the"
-                f"\n  question or the answer, then go on with your work and your wait. This changes nothing about your other duties.")
+                f"\n  question or the answer, then go on with your work and your wait. The moderator's end summary is the one in the room: yours here is separate and always allowed. Your other duties stay the same.")
     elif role == "lead" and planner:
         plan = (f"\n- Unless the human assigns otherwise: {planner} is the PLANNER. Post no plan or file table of your own: wait for theirs, reply ack or"
                 f"\n  object, then do your part."
