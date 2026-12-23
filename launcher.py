@@ -119,7 +119,7 @@ def pick(items, keys=None, past=()):
     cur, done, first = 0, False, True
     print("space on/off, left/right or 0-9 count, enter start, esc cancel")
     rows, (cols, lines) = [*items, *past], shutil.get_terminal_size()
-    title = ["", "Past sessions (last message; enter continues)"] if past else []
+    title = ["", "Past sessions (last message; enter continues)" if past else "Past sessions: none to continue in this folder"]
     shown = [*range(len(items)), *title, *range(len(items), len(rows))]
     height = min(len(shown), max(lines - 2, 1))  # the redraw cannot reach above the top of the window
     for k in [None, *(keys or [])] if keys is not None else keys_with_first():

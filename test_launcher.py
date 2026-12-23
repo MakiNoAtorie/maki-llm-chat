@@ -86,6 +86,8 @@ def test_past_sessions():
         got = launcher.pick(items(), ["up", " ", "5", "\r"], past)
         assert isinstance(launcher.pick(items(), ["\r"], past), list)  # enter on an agent still starts a new room
     assert got["room"] == old and "Past sessions" in out.getvalue() and "2026-01-0" in out.getvalue(), got
+    with contextlib.redirect_stdout(io.StringIO()) as none: launcher.pick(items(), ["\r"])
+    assert "Past sessions: none" in none.getvalue()
     real_size, launcher.shutil.get_terminal_size = launcher.shutil.get_terminal_size, lambda: os.terminal_size((60, 10))
     try:
         out = io.StringIO()
