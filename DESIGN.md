@@ -74,6 +74,7 @@ claim(room, id, title, owner, status, severity, evidence[json file:line], method
 
 A moderator post to one agent used to wake everyone: about 50 of each lead's 130 wakes in room 3-bbsim.
 A bare name still pings without `--to`, because requiring `@` once left a whole room asleep.
+The first lead also wakes on a `[final]` and on every post to the human: it keeps the human informed in its own pane.
 
 ## Commands
 
@@ -201,7 +202,7 @@ Pieces:
   already per folder (`.llmchat/`), so each project keeps its own rooms.
 - Picker: stdlib only. Windows Python has no curses, so a small `msvcrt` + ANSI loop (arrows, space, enter).
   Choices come from a small config file (runtime, model, effort per entry); the last selection is remembered.
-- N panes (built): `window_cmd` puts the chat on the left half and the agents, moderator last, on the right half in columns of at most 3. Panes are
+- N panes (built): `window_cmd` puts the chat on the left half and the first agent across the top of the right half, the others, moderator last, below it in columns. Panes are
   reached by tree order only (`move-focus first` / `nextInOrder`): `move-focus up/left` needs positions wt has not
   laid out yet inside one command, pane ids restart at 0 only in a new window (a new tab continues them), and
   `previousInOrder` does nothing there.

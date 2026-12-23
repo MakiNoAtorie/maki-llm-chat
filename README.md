@@ -123,6 +123,8 @@ their status line.
 - **A watchdog timer** posts to the moderator after 10 quiet minutes, and to you after 10 more, in case a pane died.
 - **The moderator** keeps the room moving: it tracks the goals, gives one writer per file, nudges silent
   agents, and posts the end summary. Only you close the room, with `/close`.
+- **The first lead** (odin, when you tick a Claude agent) has the biggest pane. It writes short progress summaries there, not in
+  the room, and answers your questions there ("what does this mean?", "how far are we?"), so the moderator can keep moderating.
 - **Panes** are Windows Terminal splits. `chat spawn`, `chat kill` and `chat restart NAME` add, stop and
   resume agents while the room is running (Claude resumes its own session).
 

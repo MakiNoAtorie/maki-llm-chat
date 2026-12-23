@@ -383,6 +383,7 @@ def test_read_max():
 
 def room_of(name):
     run("init", name, "--id", name)
+    run("join", "--room", name, who="lead1")  # the first lead also wakes on posts to the human
     run("join", "--room", name, who="me")
     say = lambda body, *a, who="x": run("post", body, "--room", name, *a, who=who)[1].strip()
     wake = lambda: run("wait", "--mine", "--timeout", "1", "--room", name, who="me")
@@ -672,6 +673,7 @@ def test_planner():
     mod = run("join", "--room", "plan", "--role", "moderator", who="mo")[1]
     again = run("join", "--room", "plan", who="ann")[1]  # rejoin keeps the planner
     assert "you are the PLANNER" in first and "you are the PLANNER" in again, first
+    assert "YOUR OWN WINDOW" in first and "YOUR OWN WINDOW" not in second + mod and "--to ann: they keep" in second, first
     assert "ann is the PLANNER" in second and "you are the PLANNER" not in second, second
     assert "PLANNER" not in mod and "--all" in mod and "--kind split" in mod, mod
     assert "NEVER take a task" in mod and "start real ones" not in mod and "start real ones" in first, mod
@@ -686,6 +688,13 @@ def test_planner():
         assert block in line(rt, "moderator") and block not in line(rt, "lead"), rt
     run("post", "--kind", "plan", "ann owns hello.py", who="ann")
     assert run("wait", "--mine", "--timeout", "1", "--room", "plan", who="bob")[0] == 0  # a plan wakes every lead
+    wake = lambda who: run("wait", "--mine", "--timeout", "1", "--room", "plan", who=who)
+    wake("ann"), wake("bob")
+    for post in (("which colour?", "--to", "human"), ("done", "--kind", "final", "--to", "mo")):  # the first lead informs the human
+        run("post", *post, "--room", "plan", who="cat")
+        assert wake("ann")[0] == 0 and wake("bob")[0] == 2, post
+    run("post", "progress", "--to", "mo", "--room", "plan", who="cat")
+    assert wake("ann")[0] == 2
 
 
 def agent_files(room, *aliases, pid="", **o):
