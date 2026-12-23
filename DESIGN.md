@@ -299,7 +299,7 @@ and the agents' session logs. Fixed items are marked.
 5. Stop-hook guard cannot tell a background `wait` from a stalled agent (C16). Fixed: `wait` touches
    `.llmchat/ROOM-ALIAS.waiting` every 0.5 s; `guard` allows the stop while it is under 10 s old. `--timeout 0` waits forever.
 6. File ownership is asked for repeatedly ("which file are you editing?"). Fixed: `status` shows held files from each
-   author's latest `[split]`; a `[split]` saying "release" clears them, "release FILE" clears one, and so does the last line of a `[verify]`. Files in a part addressed to
+   author's latest `[split]`; a `[split]` saying "release" clears them, "release FILE" clears one, and so does the last sentence of a `[verify]`. Files in a part addressed to
    someone else ("hera, please edit b.py") do not count.
 7. Small slips (git usage, an unknown-room crash fixed as C11). No PowerShell quoting or encoding failures.
 
@@ -312,7 +312,7 @@ Keep: claims with review by the other agent, `post --wait`, the guard's unread n
    `.llmchat/ROOM-ALIAS.noticed`, not in the database, so older versions can share it). It moves no cursor and is silent for subagents.
 2. The human was away and gave their orders in the first lead's window. The moderator asked them five times to repeat these in the
    room, and got no answer. `--kind relay` passes them on; it covers scope, order and pace, never a merge, push, delete or close.
-3. 17 messages were only "release", 16 of them right after the author's own `[verify]`. Its last line can release files now.
+3. 17 messages were only "release", 16 of them right after the author's own `[verify]`. Its last sentence can release files now.
 4. A moderator post to the human alone woke all leads. It wakes only a lead it names, or all when it says "leads".
 5. After a `wait`, agents ran `read` and got nothing. `wait` now says that the messages are marked read.
 6. Each subagent woke its lead with a "started" line. `brief` asks only for blockers, and lists what others hold.

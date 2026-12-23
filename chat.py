@@ -303,7 +303,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   you get a fresh one, printed. Statuses: {', '.join(STATUSES)}. agreed needs --method ran (a test or command ran); the agent who opened the finding agrees it; a claim about your own work is agreed by the other lead.
   Open or disputed claims keep the room open.{plan}
 - Before editing a file, announce it: post --kind split "I own path/a.py"; each new split replaces your list. Post "release" (all) or
-  "release path/a.py" in a split when done, or as the last line of your verify post. status lists held files: never edit a file
+  "release path/a.py" in a split when done, or as the last sentence of your verify post. status lists held files: never edit a file
   someone else holds. The same works for a shared resource: "I own gpu.lock" before you load the GPU (your files stay yours), "release gpu.lock" after.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
@@ -541,10 +541,10 @@ RELEASE = re.compile(r"^\s*release\b", re.I)  # only a leading 'release' frees f
 
 
 def freeing(kind, body):
-    """The part of a post that releases files: a split that starts with 'release', or a last verify line with nothing but
+    """The part of a post that releases files: a split that starts with 'release', or a last verify sentence with nothing but
     'release', 'release all' or paths: 'release notes are in a.md' frees nothing."""
     if kind == "split": return body if RELEASE.search(body) else ""
-    first, *rest = re.split(r"[\s,]+", body.strip().rsplit("\n", 1)[-1].strip(" .`*"))
+    first, *rest = re.split(r"[\s,]+", re.split(r"[.;!?]\s+|\n", body.strip(" .;!`*\n"))[-1].strip(" `*"))
     paths = [w.strip("`*") for w in rest if w.lower() not in ("and", "all", "everything")]
     return " ".join([first, *rest]) if first.lower() == "release" and all(FILE.fullmatch(w) for w in paths) else ""
 
