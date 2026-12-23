@@ -430,8 +430,8 @@ def pings(alias, m, mods={}):
     # a moderator's question or summary for the human woke every lead with nothing to do; a lead it names still wakes below
     for_human = m["author"] in mods and to == ["human"] and not re.search(r"\bleads\b", body, re.I)
     if broadcast and (m["author"] in mods or m["kind"] in ("plan", "relay")) and not for_human: return True
-    n = re.escape(alias)
-    return bool(re.search(rf"(?<![\w@])@?{n}(?![\w-])" if broadcast else rf"(?<![\w@])(?:@{n}(?![\w-])|{n}:)", body, re.I))
+    n = re.escape(alias)  # not inside a file or folder name: 'llmchat-odin/a.py' woke odin with every file note
+    return bool(re.search(rf"(?<![\w@.-])@?{n}(?![\w-]|\.\w)" if broadcast else rf"(?<![\w@])(?:@{n}(?![\w-])|{n}:)", body, re.I))
 
 
 def waiting_file(rid, alias): return db_path().parent / f"{rid}-{alias}.waiting"
