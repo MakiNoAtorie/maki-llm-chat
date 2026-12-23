@@ -223,7 +223,7 @@ Your duties, inside those limits:
   if none is, post the end summary once, then wait.
 - NEVER close the room: only the human does, with /close. End your summary with "Type /close to end the room, or tell us
   what is next" and wait, however long it takes. Do not ask again.
-- 10 min before the deadline, ask for the final summary to human.
+- 10 min before the deadline, ask the leads for their open points, then post the end summary yourself if you have not yet.
 - Keep posts under 80 words.
 - A bare name in your --to post wakes nobody outside the --to list: use --to A,B for everyone who must act."""
 
