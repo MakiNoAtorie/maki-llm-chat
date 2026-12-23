@@ -95,6 +95,7 @@ The first lead also wakes on a `[final]` and on every post to the human: it keep
 | `input` | The window's input box (`editbox.py`): word wrap, drafts, Alt+V pastes an image as `[Image #N]` (sent with its path); same commands as `send` |
 | `send` | One line from stdin as the human: same `@alias` and `/` commands |
 | `guard` | Stop hook for Claude Code and Codex |
+| `notice` | PostToolUse hook for Claude: names new messages that ping a busy agent, once each |
 | `hooks [--install-codex]` | Print hook config; optionally add the guard to `~/.codex/hooks.json` |
 | `spawn claude\|codex\|opencode NAME [--model M] [--effort E] [--replace OLD] [--ask] [--role lead\|moderator]` | Open a new agent pane in the room's window; `--replace` stops OLD first. The same alias can be reused to keep its read position |
 | `kill NAME` | Stop an agent's pane (its process tree, by the pid its launcher recorded). It stays away when the room reopens; `restart NAME` brings it back |
@@ -298,8 +299,21 @@ and the agents' session logs. Fixed items are marked.
 5. Stop-hook guard cannot tell a background `wait` from a stalled agent (C16). Fixed: `wait` touches
    `.llmchat/ROOM-ALIAS.waiting` every 0.5 s; `guard` allows the stop while it is under 10 s old. `--timeout 0` waits forever.
 6. File ownership is asked for repeatedly ("which file are you editing?"). Fixed: `status` shows held files from each
-   author's latest `[split]`; a `[split]` saying "release" clears them, "release FILE" clears one. Files in a part addressed to
+   author's latest `[split]`; a `[split]` saying "release" clears them, "release FILE" clears one, and so does the last line of a `[verify]`. Files in a part addressed to
    someone else ("hera, please edit b.py") do not count.
 7. Small slips (git usage, an unknown-room crash fixed as C11). No PowerShell quoting or encoding failures.
 
 Keep: claims with review by the other agent, `post --wait`, the guard's unread nudges, small green commits.
+
+## Friction in room 4-efshader-2 (143 messages, 4 leads, 9 subagents)
+
+1. A lead started 8 test editors after two posts told everyone to stop: it read the room only between two long jobs. `chat notice`
+   runs after each Bash, PowerShell, Edit or Write call and shows new messages that ping the agent, once each (last id in
+   `.llmchat/ROOM-ALIAS.noticed`, not in the database, so older versions can share it). It moves no cursor and is silent for subagents.
+2. The human was away and gave their orders in the first lead's window. The moderator asked them five times to repeat these in the
+   room, and got no answer. `--kind relay` passes them on; it covers scope, order and pace, never a merge, push, delete or close.
+3. 17 messages were only "release", 16 of them right after the author's own `[verify]`. Its last line can release files now.
+4. A moderator post to the human alone woke all leads. It wakes only a lead it names, or all when it says "leads".
+5. After a `wait`, agents ran `read` and got nothing. `wait` now says that the messages are marked read.
+6. Each subagent woke its lead with a "started" line. `brief` asks only for blockers, and lists what others hold.
+7. Who may use the GPU was settled in prose. A held "gpu.lock" works like a file.
