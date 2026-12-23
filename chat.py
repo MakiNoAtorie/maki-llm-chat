@@ -304,7 +304,7 @@ Command: {CMD} <sub> --as {alias} --room {r['id']}   (always pass both)
   Open or disputed claims keep the room open.{plan}
 - Before editing a file, announce it: post --kind split "I own path/a.py"; each new split replaces your list. Post "release" (all) or
   "release path/a.py" in a split when done, or as the last line of your verify post. status lists held files: never edit a file
-  someone else holds. The same works for a shared resource: "I own gpu.lock" before you load the GPU, release it after.
+  someone else holds. The same works for a shared resource: "I own gpu.lock" before you load the GPU (your files stay yours), "release gpu.lock" after.
 - NEVER end your turn idle while the room is open. Run: wait (give the shell tool a 600000 ms timeout).
   Exit 0 = new messages printed, 2 = nothing: wait again, 3 = deadline passed: post your final
   position and stop, 4 = room closed: stop. wait prints the messages AND marks them read: do not run read after it. wait --mine: wake only on --to you, '@you', 'you:', '@all', any human post and, in posts
@@ -355,6 +355,7 @@ def missed(c, rid, alias):
     if mods.get(alias) == "human": return ""
     msgs = [m for m in unread(c, rid, alias) if pings(alias, m, mods)]
     if not msgs: return ""
+    noticed_file(rid, alias).write_text(str(msgs[-1]["id"]))  # the hook after this very call would repeat them
     lines = [f"  #{m['id']} {m['author']}: {clip(m['body'], 100)}" for m in msgs[-3:]]
     return f"{len(msgs)} unread message(s) address you, run read, then correct what you posted if needed:\n" + "\n".join(lines)
 
@@ -434,6 +435,7 @@ def pings(alias, m, mods={}):
 
 
 def waiting_file(rid, alias): return db_path().parent / f"{rid}-{alias}.waiting"
+def noticed_file(rid, alias): return db_path().parent / f"{rid}-{alias}.noticed"
 
 
 def wait_loop(c, rid, alias, timeout, mine=False):
@@ -585,13 +587,16 @@ def split_clash(c, rid, alias, body):
 
 
 def held_files(c, rid):
-    """Files each author holds: their latest [split] message, less what they released since."""
+    """Files each author holds: their latest [split] message and any .lock taken before, less what they released since."""
     held = {}
     for m in c.execute("select m.author, m.kind, m.body from message m join participant p on p.room=m.room and p.alias=m.author"
                        " where m.room=? and m.kind in ('split', 'verify') and p.role not in ('moderator', 'human') order by m.id", (rid,)):
         who, body = m["author"], m["body"]
         if free := freeing(m["kind"], body): held[who] = released(held.get(who, []), free)
-        elif m["kind"] == "split": held[who] = own_files(c, rid, who, body)
+        elif m["kind"] == "split":
+            new, old, lock = own_files(c, rid, who, body), held.get(who, []), lambda f: f.lower().endswith(".lock")
+            # taking the GPU must not free your files, nor a new file list the GPU: a lock goes only by release
+            held[who] = [f for f in old if lock(f) or new and all(map(lock, new))] + new
     return held
 
 
@@ -1029,7 +1034,7 @@ def cmd_notice(c, a):
     except ValueError: ev = {}
     if ev.get("agent_id") or not (found := hook_room()): return  # a subagent cannot act on it, and the lead must still get it
     c, r, alias = found
-    seen_file = db_path().parent / f"{r['id']}-{alias}.noticed"
+    seen_file = noticed_file(r["id"], alias)
     try: seen = int(seen_file.read_text())
     except (OSError, ValueError): seen = 0
     mods = bosses(c, r["id"])
