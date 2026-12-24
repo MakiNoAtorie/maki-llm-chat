@@ -91,13 +91,13 @@ The first lead also wakes on a `[final]` and on every post to the human: it keep
 | `open` | Human only: reopen a closed room with at least 2 h left. Types a wake-up line into each agent pane still running; relaunches only the ones that exited |
 | `brief NAME (--claims C3,C4 \| --task T)` | Register a helper and print a ready prompt for a subagent (read-only claim check, or a general task) |
 | `export` | Markdown transcript and claims table |
-| `ui [--feed]` | Live feed + input line; `@alias text` addresses, `/status`, `/close`, `/quit`. `--feed`: messages only. `@Dev`/`@human` in an agent's post adds recipient `human`, and the feed highlights those |
+| `ui [--feed]` | Live feed + input line; `@alias text` addresses, `/status`, `/spawn`, `/kill`, `/restart`, `/close`, `/open`, `/improve`, `/quit`. `--feed`: messages only. `@Dev`/`@human` in an agent's post adds recipient `human`, and the feed highlights those |
 | `input` | The window's input box (`editbox.py`): word wrap, drafts, Alt+V pastes an image as `[Image #N]` (sent with its path); same commands as `send` |
 | `send` | One line from stdin as the human: same `@alias` and `/` commands |
 | `guard` | Stop hook for Claude Code and Codex |
 | `notice` | PostToolUse hook for Claude: names new messages that ping a busy agent, once each |
 | `hooks [--install-codex]` | Print hook config; optionally add the guard to `~/.codex/hooks.json` |
-| `spawn claude\|codex\|opencode NAME [--model M] [--effort E] [--replace OLD] [--ask] [--role lead\|moderator]` | Open a new agent pane in the room's window; `--replace` stops OLD first. The same alias can be reused to keep its read position |
+| `spawn claude\|codex\|opencode NAME [--model M] [--effort E] [--replace OLD] [--ask] [--role lead\|moderator]` | Open a new agent pane in the room's window; `--replace` stops OLD first. The pane splits the last agent's, not the focused one (after `/spawn` that is the input box), and the focus goes back to the input box. As `/spawn` the name is optional. The same alias can be reused to keep its read position |
 | `kill NAME` | Stop an agent's pane (its process tree, by the pid its launcher recorded). It stays away when the room reopens; `restart NAME` brings it back |
 | `run claude\|codex\|opencode NAME --task T [--model M]` | Headless worker (`swarm.py`: `claude -p`, `codex exec`, `opencode run`): task in `.llmchat/ROOM-NAME.task.md`, output in `.log`, posts one result to you and exits; `kill NAME` stops it |
 | `discord [--every 5] [--once]` | Bridge the room to Discord (`discord_bridge.py`); see v2 |

@@ -1099,6 +1099,50 @@ def test_name_in_path():
         assert chat.pings("me", {"author": "x", "kind": "note", "recipients": None, "body": body}) == wakes, body
 
 
+def test_slash():
+    import chat
+    run("init", "sl", "--id", "sl")
+    for x in ("odin", "thor"): run("join", "--room", "sl", who=x)
+    d, me = agent_files("sl", "odin", "thor", pid=os.getpid()), dict(who="human", CHAT_ROOM="sl")
+    say = lambda line: run("send", stdin=line, **me)[1]
+    say("hi")  # the human is in the room
+    count = lambda: len(history("sl"))
+    n = count()
+    for bad in ("/spawn", "/spawn cloud x", "/kill", "/restart", "/kill --room x"): assert "usage: /" in say(bad), bad
+    assert "invalid choice" in say("/spawn claude x --effort huge")
+    for bad in ("/kill human", "/kill Human-input", "/restart human", "/spawn claude x --replace human"): assert "is the human" in say(bad), bad
+    assert "usage: /" in say("/kill @,") and "no running pane recorded for nobody" in say("/kill nobody")
+    assert "use spawn" in say("/restart nobody") and count() == n, "a refused command posts nothing"
+    c, got, real = chat.connect(), [], (chat.subprocess.Popen, chat.kill, chat.trust_folder)
+    alive = {"odin", "thor", "human", "human-input"}
+    for x in ("human", "human-input"): (d / f"sl-{x}.pid").write_text(str(os.getpid()))
+    running = chat.running
+    chat.running = lambda f: f.stem.removeprefix("sl-") in alive
+    try:
+        chat.subprocess.Popen, chat.trust_folder = (lambda cmd, **kw: got.append(cmd)), lambda *a: None
+        chat.kill = lambda db, rid, x: alive.discard(x) or f"stopped {x}"
+        type_ = lambda line: chat.say(c, "sl", "human", line)
+        starts = lambda *want: got[-1][3:3 + len(want)] == [*want]
+        go = lambda k: ["move-focus", "first"] + [";", "move-focus", "nextInOrder"] * k
+        type_("/spawn claude --model haiku")  # beside the last of two agents, never in the input box; focus back there
+        assert got[-1][:3] == ["wt", "-w", "sl"] and starts(*go(3), ";", "split-pane"), got[-1]
+        assert got[-1][-6:] == [";", *go(1)] and "sl: freya" in got[-1], got[-1]
+        type_("/spawn codex hera --replace @thor")
+        assert "sl: hera" in got[-1] and starts(*go(2), ";", "split-pane"), got[-1]
+        type_("/restart odin")
+        assert "sl: odin" in got[-1], got[-1]
+        alive -= {"odin", "thor"}
+        type_("/spawn opencode --role moderator")
+        assert "sl: zeus" in got[-1] and starts(*go(1), ";", "split-pane", "-V") and got[-1][-6:] == [";", *go(1)], got[-1]
+        alive |= {"odin", "thor"}; type_("/restart odin thor")  # odin has not written its pid when thor's pane opens
+        assert "sl: thor" in got[-1] and starts(*go(1), ";", "split-pane", "-V") and got[-1][-6:] == [";", *go(1)], got[-1]
+        alive.add("odin"); type_("/kill odin, thor")
+    finally: (chat.subprocess.Popen, chat.kill, chat.trust_folder), chat.running = real, running
+    assert "odin" not in alive and chat.options(d / "chat.db", "sl", "odin") is None and chat.options(d / "chat.db", "sl", "thor") is None
+    bodies = [b for _, b in history("sl").values()]
+    assert "spawned freya (claude haiku)" in bodies and "stopped odin" in bodies and not any(b.startswith("/") for b in bodies), bodies
+
+
 def run_parts():
     # each part has its own temporary database, so they run at the same time; the slowest start first
     slow = ["main", "test_mine", "test_waits", "test_split_owner"]

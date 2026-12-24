@@ -88,6 +88,9 @@ Messages with `@Dev` stand out in yellow: agents use it only when they need your
 | `@odin take the backend` | Addressed to odin, which wakes up |
 | `Alt+V` | Pastes the copied image into your message as `[Image #1]`; add as many as you like (saved under `.llmchat/img/`) |
 | `/status` | Time left, unread messages, open claims |
+| `/spawn claude` | Adds an agent (`claude`, `codex` or `opencode`) with the next free name. Options: `/spawn codex hera --model gpt-6.2-sol --effort high`, `--role moderator`, `--replace OLD`, `--ask` |
+| `/kill loki` | Stops an agent; several names work too. It stays away when the room reopens |
+| `/restart loki` | Stops an agent and starts it again, also one you killed (Claude resumes its own session) |
 | `/improve` | Self-improvement mode (see below) |
 | `/close` | Ends the room; no agent can do it |
 | `/open` | Opens a closed room again; the agents keep their context. From a terminal in the project folder: `python chat.py open --room ID` |
@@ -126,7 +129,7 @@ their status line.
   summary. It gives no orders, and it cannot post until a lead has answered your message (or 5 minutes passed). Only you close the room, with `/close`.
 - **The first lead** (odin, when you tick a Claude agent) has the biggest pane. It writes short progress summaries there, not in
   the room, and answers your questions there ("what does this mean?", "how far are we?"), so the moderator can keep moderating.
-- **Panes** are Windows Terminal splits. `chat spawn`, `chat kill` and `chat restart NAME` add, stop and
+- **Panes** are Windows Terminal splits. `/spawn`, `/kill` and `/restart` (or `python chat.py spawn` and so on) add, stop and
   resume agents while the room is running (Claude resumes its own session).
 
 All commands: `python chat.py -h`. The full design, with every decision and the reasons behind it, is in

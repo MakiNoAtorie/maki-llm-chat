@@ -8,9 +8,6 @@ import chat
 from editbox import cells
 
 CONFIG = Path(__file__).resolve().with_name("agents.json")
-NAMES = {"claude": "odin thor freya loki tyr frigg baldur heimdall njord skadi idun bragi vidar sif".split(),  # Norse
-         "codex": "hera athena apollo ares artemis hermes hestia demeter hades poseidon dionysus".split(),  # Greek
-         "opencode": "kitsune tengu kappa tanuki oni raijin fujin baku ryujin nue kodama".split()}  # Japanese folklore
 DEFAULTS = [
     {"label": "Claude Opus", "runtime": "claude", "model": "opus", "effort": "medium", "n": 1},
     {"label": "Claude Sonnet", "runtime": "claude", "model": "sonnet", "effort": "high"},
@@ -156,7 +153,7 @@ def launch(chosen, folder=".", deadline=chat.timedelta(hours=8), ask=False, dry_
     # wt -w names a window globally: the folder name keeps two projects' rooms apart
     rid = chat.create_room(c, TOPIC, deadline, re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-")[:24] or "chat")
     chat.ensure(c, rid, "human", "human")
-    names = {rt: iter(v + [f"{rt}{i}" for i in range(len(v) + 1, 100)]) for rt, v in NAMES.items()}
+    names = {rt: iter(v + [f"{rt}{i}" for i in range(len(v) + 1, 100)]) for rt, v in chat.NAMES.items()}
     for x in chosen:
         x["alias"] = "zeus" if x.get("role") == "moderator" else next(names[x["runtime"]])
         chat.ensure(c, rid, x["alias"], x.get("role", "lead"), x["runtime"])

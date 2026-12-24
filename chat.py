@@ -9,6 +9,9 @@ HERE = Path(__file__).resolve()
 CMD = f"python '{HERE.as_posix()}'"  # single quotes work in both bash and PowerShell
 KINDS = ["note", "position", "verify", "split", "draft", "plan", "final", "coverage", "claim", "relay", "close"]
 ROLES = ["lead", "helper", "moderator", "human"]
+NAMES = {"claude": "odin thor freya loki tyr frigg baldur heimdall njord skadi idun bragi vidar sif".split(),  # Norse
+         "codex": "hera athena apollo ares artemis hermes hestia demeter hades poseidon dionysus".split(),  # Greek
+         "opencode": "kitsune tengu kappa tanuki oni raijin fujin baku ryujin nue kodama".split()}  # Japanese folklore
 HUMAN_NAMES = "Dev"  # how agents address the human, whose alias stays "human"
 AT_HUMAN = re.compile(rf"(?<![A-Za-z0-9`])@(?:{HUMAN_NAMES}|human)(?![A-Za-z0-9/`-]|[_.]\w|['’]s)", re.I)
 TITLE_MAX = 100
@@ -853,12 +856,41 @@ def feed_text(m, color):
     return "\n".join(out) + "\n\n"
 
 
+SLASH = {"/spawn": "/spawn claude|codex|opencode [NAME] [--model M] [--effort E] [--role moderator] [--replace OLD] [--ask]",
+         "/kill": "/kill NAME [NAME ...]", "/restart": "/restart NAME [NAME ...]"}
+
+
+def free_name(c, rid, runtime, role="lead"):
+    """The next name of this runtime that nobody in the room has had."""
+    used = {p["alias"].lower() for p in c.execute("select alias from participant where room=?", (rid,))}
+    names = (["zeus"] if role == "moderator" else []) + NAMES[runtime]
+    return next(x for x in (*names, *(f"{runtime}{i}" for i in range(2, len(used) + 3))) if x not in used)
+
+
+def slash(c, rid, alias, words):
+    """/spawn, /kill and /restart from the human: the commands of the same name, for this room."""
+    cmd, *args = words[0], *filter(None, (w.strip("@,") for w in words[1:]))
+    if not args or cmd == "/spawn" and args[0] not in RUNTIMES or cmd != "/spawn" and any(x.startswith("-") for x in args):
+        return print(f"usage: {SLASH[cmd]}")
+    if cmd == "/spawn":
+        if len(args) == 1 or args[1].startswith("-"):
+            args.insert(1, free_name(c, rid, args[0], "moderator" if "moderator" in args or "--role=moderator" in args else "lead"))
+        calls = [args]
+    else: calls = [[x] for x in args]
+    for x in calls:
+        try:
+            a = parse([cmd[1:], *x, "--as", alias, "--room", rid])
+            globals()["cmd_" + a.cmd](c, a)
+        except SystemExit: pass  # the reason is printed; go on with the next name
+
+
 def say(c, rid, alias, line):
     """One line from the human: a /command or a post. Returns False on /quit."""
     line = line.strip()
     try:
         if line == "/quit": return False
         if line == "/status": print(status_text(c, rid))
+        elif line and line.split()[0] in SLASH: slash(c, rid, alias, line.split())
         elif line == "/improve":
             with tx(c):
                 woken = improve(c, rid, alias)
@@ -927,7 +959,7 @@ def cmd_input(c, a):
     img = db_path().parent / "img"
     box = editbox.Box(db_path().parent / f"{get_room(c, a, any_open=True)['id']}-input.draft",
                       lambda: save_image(img))
-    print("\x1b[90m" + wrap("'@name text' addresses someone. Alt+V pastes a copied image. /status /close /open /improve. "
+    print("\x1b[90m" + wrap("'@name text' addresses someone. Alt+V pastes a copied image. /status /spawn /kill /restart /close /open /improve. "
                             "Ctrl+Up/Down: earlier messages. Shift+Enter: new line") + "\x1b[0m")
     while True:
         line = box.read()
@@ -990,7 +1022,7 @@ def cmd_ui(c, a):
                 sys.stdout.flush()
 
     threading.Thread(target=feed, daemon=True).start()
-    print(f"room {rid}: type to post as {alias}. '@name text' addresses someone. /status /close /open /improve /quit")
+    print(f"room {rid}: type to post as {alias}. '@name text' addresses someone. /status /spawn /kill /restart /close /open /improve /quit")
     while True:
         try:
             if not say(c, rid, alias, getline()): return
@@ -1260,19 +1292,42 @@ def resume_pane(db, rid, alias):
     return pane(db, rid, alias, line, o["runtime"], o.get("model"))
 
 
+def beside_agents(db, rid, args):
+    """wt command that adds a pane to the room's window next to the last agent. A plain split-pane cuts the focused pane in
+    two, and after /spawn that is the input box. The focus goes back to the input box."""
+    c = connect(db)
+    try: roles = c.execute("select alias, role from participant where room=?", (rid,)).fetchall()
+    finally: c.close()
+    alive = lambda x: running(db.parent / f"{rid}-{x}.pid")
+    if not any(alive(p["alias"] + "-input") for p in roles if p["role"] == "human"): return ["wt", "-w", rid, "split-pane", *args]
+    n = sum(bool(alive(p["alias"])) for p in roles if p["role"] in ("lead", "moderator"))
+    go = lambda k: ["move-focus", "first"] + [";", "move-focus", "nextInOrder"] * k  # order: feed, input, agents
+    # No agent (or its pid file is not written yet): beside the input box. Splitting the feed would put the agent before the
+    # input box in the order, and the human's next message would be typed into an agent.
+    return ["wt", "-w", rid, *go(n + 1), ";", "split-pane", *([] if n else ["-V"]), *args, ";", *go(1)]
+
+
 def relaunch(db, rid, alias, dry_run=False):
     """Stop an agent's pane and open it again: Claude resumes its own session, others start fresh and rejoin."""
-    cmd = ["wt", "-w", rid, "split-pane", *resume_pane(db, rid, alias)]
-    if dry_run: return subprocess.list2cmdline(cmd)
+    args = resume_pane(db, rid, alias)
+    if dry_run: return subprocess.list2cmdline(beside_agents(db, rid, args))
     msg = kill(db, rid, alias) + f"; restarted {alias}"
     retire(db, rid, alias, False)
-    subprocess.Popen(cmd)
+    subprocess.Popen(beside_agents(db, rid, args))
     return msg
+
+
+def not_human(c, rid, alias):
+    """Refuse to stop the human's own panes, the feed and the input box: without them nobody can type /open."""
+    humans = {"human", *(p["alias"].lower() for p in c.execute("select alias from participant where room=? and role='human'", (rid,)))}
+    if alias.lower().removesuffix("-input") in humans: die(f"{alias} is the human: close the window to end the chat")
 
 
 def cmd_restart(c, a):
     r, by = get_room(c, a), me(a)
+    if r["status"] == "closed": die(f"room {r['id']} is closed")
     a.name = spelled(c, r["id"], a.name)
+    not_human(c, r["id"], a.name)
     if self_hit(db_path().resolve(), r["id"], a, a.name): return
     msg = relaunch(db_path().resolve(), r["id"], a.name, a.dry_run)
     if a.dry_run: return print(msg)
@@ -1305,11 +1360,14 @@ def cmd_kill(c, a):
     r, by = get_room(c, a), me(a)
     db = db_path().resolve()
     a.name = spelled(c, r["id"], a.name)
+    not_human(c, r["id"], a.name)
+    if not any((db.parent / f"{r['id']}-{a.name}.{x}").exists() for x in ("pid", "json")): die(f"no running pane recorded for {a.name}")
     if self_hit(db, r["id"], a, a.name): return
     retire(db, r["id"], a.name)
     msg = kill(db, r["id"], a.name)
-    with tx(c):
-        post(c, r["id"], by, msg)
+    if r["status"] != "closed":  # nobody is left to tell
+        with tx(c):
+            post(c, r["id"], by, msg)
     print(msg)
 
 
@@ -1329,16 +1387,19 @@ def cmd_spawn(c, a):
     r, by = get_room(c, a), me(a)
     rid, alias, db = r["id"], spelled(c, r["id"], a.name), db_path().resolve()
     no_mod(c, rid, by, "start agents")
-    if a.replace: a.replace = spelled(c, rid, a.replace)
+    if a.replace:
+        a.replace = spelled(c, rid, a.replace)
+        not_human(c, rid, a.replace)
     if r["status"] == "closed": die(f"room {rid} is closed")
     p = c.execute("select role from participant where room=? and lower(alias)=lower(?)", (rid, alias)).fetchone()
     if alias.lower() == "human" or p and p["role"] == "human": die(f"{alias} is the human")
     if a.replace != alias and running(db.parent / f"{rid}-{alias}.pid"): die(f"{alias} is running: use another name or --replace {alias}")
     if a.replace and self_hit(db, rid, a, a.replace): return
-    cmd = ["wt", "-w", rid, "split-pane", *agent_pane(db, rid, alias, a.runtime, a.model, a.effort, a.ask, a.role, a.dry_run)]
-    if a.dry_run: return print(subprocess.list2cmdline(cmd))
+    args = agent_pane(db, rid, alias, a.runtime, a.model, a.effort, a.ask, a.role, a.dry_run)
+    if a.dry_run: return print(subprocess.list2cmdline(beside_agents(db, rid, args)))
     if a.replace and a.replace != alias: retire(db, rid, name(a.replace))
     msg = (kill(db, rid, name(a.replace)) + "; " if a.replace else "") + f"spawned {alias} ({a.runtime}{' ' + a.model if a.model else ''})"
+    cmd = beside_agents(db, rid, args)  # before the agent counts as one of the panes
     with tx(c):
         ensure(c, rid, alias, a.role, a.runtime)
         c.execute("update participant set runtime=?, role=? where room=? and alias=?", (a.runtime, a.role, rid, alias))
@@ -1392,7 +1453,7 @@ QUIET = {"lead": "Room quiet for {m} min. Post your status or next step; if the 
          "moderator": "Room quiet for {m} min while open. Check status: remind a stalled lead --to them of the work they "
                       "already hold, or post the summary --to human if the work is done, then wait: only they close. Do not start or invent work.",
          "human": "Room quiet for {m} min and nobody answered my ping (#{n}). A pane may have died: look at the agents, "
-                  "restart one with chat restart NAME, or /close."}
+                  "restart one with /restart NAME, or /close."}
 
 
 def watch_tick(c, rid, quiet):
@@ -1455,9 +1516,7 @@ def cmd_up(c, a):
     print(rid)
 
 
-def main(argv=None):
-    for s in (sys.stdout, sys.stdin):
-        s.reconfigure(encoding="utf-8")
+def parse(argv=None):
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--as", dest="as_", help="your alias (default: $CHAT_AS)")
     common.add_argument("--room", help="room id (default: $CHAT_ROOM, else the newest open room)")
@@ -1487,7 +1546,7 @@ def main(argv=None):
     add("export")
     p = add("ui"); p.add_argument("--feed", action="store_true", help="messages only; the input pane types")
     add("input", help="the window's input box: edit and post messages as the human")
-    add("send", help="post one line from stdin as the human: '@name text', /status, /close, /open, /improve")
+    add("send", help="post one line from stdin as the human: '@name text', /status, /spawn, /kill, /restart, /close, /open, /improve")
     add("guard")
     add("notice", help="Claude PostToolUse hook: shows new messages for a busy agent")
     add("substop", help="Claude SubagentStop hook: posts a subagent's final answer to the room")
@@ -1521,6 +1580,13 @@ def main(argv=None):
         sys.exit(64 if e.code == 2 else e.code)  # 2 means "wait timed out", keep usage errors apart
 
     a.argv = sys.argv[1:] if argv is None else argv
+    return a
+
+
+def main(argv=None):
+    for s in (sys.stdout, sys.stdin):
+        s.reconfigure(encoding="utf-8")
+    a = parse(argv)
     if a.cmd in ("guard", "notice", "substop"):
         try:
             return globals()["cmd_" + a.cmd](None, a)
