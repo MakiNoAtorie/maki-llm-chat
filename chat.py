@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """llm-chatbox: a local message bus for CLI agents. See DESIGN.md."""
-import argparse, ctypes, difflib, json, os, re, shutil, signal, sqlite3, subprocess, sys, tempfile, textwrap, threading, time, uuid
+import argparse, ctypes, difflib, functools, json, os, re, shutil, signal, sqlite3, subprocess, sys, tempfile, textwrap, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1221,6 +1221,17 @@ def raise_window(marker):
 def q(s): return "'" + str(s).replace("'", "''") + "'"  # PowerShell single-quoted literal
 
 
+@functools.lru_cache(None)
+def opencode_flags():
+    """opencode 2 runs all sessions in one background server, whose shell has the CHAT_AS and config of whoever started it:
+    each agent needs its own. Version 1 has no such flag."""
+    exe = shutil.which("opencode")
+    try: out = subprocess.run([exe, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout if exe else ""
+    except (OSError, subprocess.SubprocessError): out = ""
+    v = re.findall(r"\bv?(\d+)\.\d+\.\d+", out)  # the last one: an update notice can come first
+    return [] if v and int(v[-1]) < 2 else ["--standalone"]
+
+
 def launch_line(runtime, alias, settings, model=None, effort=None, ask=False, role="lead", session=None, resume=False):
     prompt = q(f"Your pane was restarted. Run: {CMD} read --as {alias}, then follow the newest messages: a new plan from the human replaces your earlier task, including a pending close." if resume else
                f"Your chat alias is {alias}. Run: {CMD} join --as {alias} --role {role} and follow what it prints.")
@@ -1237,12 +1248,15 @@ def launch_line(runtime, alias, settings, model=None, effort=None, ask=False, ro
                 + (" --disable multi_agent --disable multi_agent_v2" if mod else "") + (f" -m {q(model)}" if model else "")
                 + (f" -c model_reasoning_effort={effort}" if effort else "") + f" {prompt}")
     # opencode has no Stop hook: only the rules text keeps it from idling.
-    # Inline config beats per-agent models in the user's opencode.json, which -m alone does not.
+    # Inline config beats per-agent models in the user's opencode.json. Version 2 has no -m here, so it must also start on
+    # the build agent: a default_agent of the user's own would run on its own model.
+    own = opencode_flags()
     cfg = {"agent": {k: {"model": model} for k in ("build", "plan", "general", "explore", "compaction")}} if model else {"agent": {}}
     if effort: cfg["agent"].setdefault("build", {})["variant"] = effort
+    if own and cfg["agent"]: cfg["default_agent"] = "build"
     if mod: cfg["permission"] = {"task": "deny", "edit": "deny"}
     env = f"$env:OPENCODE_CONFIG_CONTENT={q(json.dumps(cfg))}; " if cfg["agent"] or mod else ""
-    return env + "opencode" + ("" if ask else " --auto") + (f" -m {q(model)}" if model else "") + f" --prompt {prompt}"
+    return env + " ".join(["opencode", *own, *([] if ask else ["--auto"]), *(["-m", q(model)] if model and not own else []), "--prompt", prompt])
 
 
 # Claude orange, GPT white, DeepSeek sky blue; within a family the paler colour is the smaller model

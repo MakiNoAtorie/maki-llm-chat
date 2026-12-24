@@ -183,7 +183,7 @@ def panes():
     home = Path(tempfile.mkdtemp()).resolve(); proj = home / "it's [a]; proj"; bin = home / "bin"
     proj.mkdir(); bin.mkdir()
     for n in ("claude", "codex", "opencode"):
-        (bin / n).write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$CHAT_AS.args"; echo "$CHAT_ROOM" >> "$CHAT_AS.args"\n'
+        (bin / n).write_text('#!/bin/bash\n[ "$1" = --version ] && { echo 2.5.1; exit; }\nprintf "%s\\n" "$@" > "$CHAT_AS.args"; echo "$CHAT_ROOM" >> "$CHAT_AS.args"\n'
                              'while read -r l; do [ "$l" = quit ] && exit; echo "$l" >> "$CHAT_AS.in"; done\n')
         (bin / n).chmod(0o755)
     os.environ.update(HOME=str(home), CODEX_HOME=str(home / ".codex"), PATH=f"{bin}:{os.environ['PATH']}", SHELL="/bin/bash")

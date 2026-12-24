@@ -127,6 +127,7 @@ The first lead also wakes on a `[final]` and on every post to the human: it keep
 7. `restart NAME` kills an agent's pane and opens it again. `up` and `spawn` save each agent's launch options and a
    fresh session id in `.llmchat/ROOM-ALIAS.json`; Claude starts with `--session-id` and restarts with `--resume`, so it
    keeps its own conversation. Codex and opencode start fresh and rejoin.
+   opencode 2 gets `--standalone` (`opencode_flags`): its shared background server would run every agent's shell with one `CHAT_AS`.
 
 ## Helpers
 

@@ -9,6 +9,7 @@ def headless(runtime, prompt, model=None):
     argv = {"claude": ["claude", "-p", prompt, "--dangerously-skip-permissions"],
             "codex": ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox", prompt],
             "opencode": ["opencode", "run", prompt]}[runtime] + m
+    if runtime == "opencode" and (own := chat.opencode_flags()): argv += [*own, "--auto"]  # version 2 asks for permissions here too
     argv[0] = shutil.which(argv[0]) or argv[0]  # npm installs .cmd shims that Popen only finds by full path
     return argv
 

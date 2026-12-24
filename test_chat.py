@@ -215,7 +215,7 @@ def main():
     rc, out = run("spawn", "opencode", "hera2", "--model", "deepseek/deepseek-v4-pro", "--dry-run", who="odin", **sdb)
     assert rc == 0 and "wt -w smoke split-pane" in out, out
     ps1 = (home / ".llmchat" / "smoke-hera2.ps1").read_text(encoding="utf-8-sig")
-    assert "opencode --auto -m 'deepseek/deepseek-v4-pro' --prompt" in ps1 and "smoke-hera2.pid" in ps1, ps1
+    assert re.search(r"; opencode (--standalone --auto|--auto -m 'deepseek/deepseek-v4-pro') --prompt '", ps1) and '"build": {"model": "deepseek/deepseek-v4-pro"' in ps1 and "smoke-hera2.pid" in ps1, ps1
     assert "no running pane recorded" in run("kill", "hera2", who="odin", **sdb)[1]
     # moderator: up --mod adds a pane that joins with the moderator role, and join prints the duties
     rc, out = run("up", "modded", "--dir", str(home), "--mod", "claude", "--mod-model", "haiku", "--dry-run", CODEX_HOME=str(home))
@@ -642,7 +642,17 @@ def test_swarm():
     import chat, swarm
     run("init", "sw", "--id", "sw")
     assert swarm.headless("claude", "do it", "sonnet")[1:] == ["-p", "do it", "--dangerously-skip-permissions", "--model", "sonnet"]
-    assert swarm.headless("opencode", "x", "m")[1:] == ["run", "x", "-m", "m"]
+    real = chat.opencode_flags, chat.subprocess.run, chat.shutil.which
+    try:
+        chat.shutil.which = lambda x: x
+        for said, own in (("1.17.3\n", []), ("opencode v2.5.1\n", ["--standalone"]), ("Update available 2.5.1\n1.17.3\n", []), ("", ["--standalone"])):
+            chat.subprocess.run = lambda *a, **kw: subprocess.CompletedProcess(a, 0, said, "")
+            chat.opencode_flags.cache_clear()
+            assert swarm.headless("opencode", "x", "m")[1:] == ["run", "x", "-m", "m", *own, *(["--auto"] if own else [])], said
+            line = chat.launch_line("opencode", "kit", None, "deepseek/m", "max")
+            assert ("opencode --standalone --auto --prompt" if own else "opencode --auto -m 'deepseek/m' --prompt") in line, line
+            assert ('"default_agent": "build"' in line) == bool(own), line
+    finally: chat.opencode_flags, chat.subprocess.run, chat.shutil.which = real; chat.opencode_flags.cache_clear()
     # fake runtime: posts like a real worker would, using only the env the launcher sets
     # it also opens a room of its own: rooms that open rooms
     swarm.headless = lambda rt, prompt, model=None: [sys.executable, "-c", "import subprocess as s, sys; c = [sys.executable, sys.argv[1]]; "
