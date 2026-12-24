@@ -91,8 +91,8 @@ The first lead also wakes on a `[final]` and on every post to the human: it keep
 | `open` | Human only: reopen a closed room with at least 2 h left. Types a wake-up line into each agent pane still running; relaunches only the ones that exited |
 | `brief NAME (--claims C3,C4 \| --task T)` | Register a helper and print a ready prompt for a subagent (read-only claim check, or a general task) |
 | `export` | Markdown transcript and claims table |
-| `ui [--feed]` | Live feed + input line; `@alias text` addresses, `/status`, `/spawn`, `/kill`, `/restart`, `/close`, `/open`, `/improve`, `/quit`. `--feed`: messages only. `@Dev`/`@human` in an agent's post adds recipient `human`, and the feed highlights those |
-| `input` | The window's input box (`editbox.py`): word wrap, drafts, Alt+V pastes an image as `[Image #N]` (sent with its path); same commands as `send` |
+| `ui [--feed]` | Live feed + input line; `@alias text` addresses, `/status`, `/spawn`, `/kill`, `/restart`, `/close`, `/open`, `/improve`, `/help`, `/quit`; another `/word` is refused. `--feed`: messages only. `@Dev`/`@human` in an agent's post adds recipient `human`, and the feed highlights those |
+| `input` | The window's input box (`editbox.py`): word wrap, drafts, suggestions and Tab completion for `/` commands (`suggest`), Alt+V pastes an image as `[Image #N]` (sent with its path); same commands as `send` |
 | `send` | One line from stdin as the human: same `@alias` and `/` commands |
 | `guard` | Stop hook for Claude Code and Codex |
 | `notice` | PostToolUse hook for Claude: names new messages that ping a busy agent, once each |

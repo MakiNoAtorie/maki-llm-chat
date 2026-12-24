@@ -31,6 +31,22 @@ def rows(text, width):
     return out + [(start, len(text))]
 
 
+def clip(text, width):
+    """TEXT cut to WIDTH columns."""
+    if span(text) <= width: return text
+    while text and span(text) > width - 3: text = text[:-1]
+    return text + "..."
+
+
+def complete(text, words):
+    """TEXT with its last word completed: as far as all WORDS agree, and then to the first one."""
+    last = text.rsplit(" ", 1)[-1]
+    same = os.path.commonprefix(words)
+    if len(words) > 1 and len(same) > len(last.lstrip("@")): new = same
+    else: new = words[0] + " "
+    return text[:len(text) - len(last)] + new
+
+
 class Editor:
     def __init__(self):
         self.text, self.pos, self.anchor, self.goal, self.width = "", 0, None, None, 80
@@ -190,8 +206,9 @@ def type_into(pid, text, shell=False):
 
 
 class Box(Editor):
-    def __init__(self, file=None, image=lambda: None):
+    def __init__(self, file=None, image=lambda: None, suggest=lambda text: ([], "")):
         super().__init__()
+        self.suggest = suggest  # for a /command being typed: (words that complete it, the line to show under it)
         self.image = image  # saves the clipboard image and returns its [Image #N], or None
         self.file, self.saved = file, None
         try:
@@ -243,6 +260,13 @@ class Box(Editor):
         else: return
         self.draw()
 
+    def hints(self):
+        """Suggestions while a /command is typed, with the cursor at its end."""
+        a, b = self.sel()
+        if not self.text.startswith("/") or "\n" in self.text or self.pos < len(self.text) or a != b: return [], ""
+        try: return self.suggest(self.text)
+        except Exception: return [], ""  # a busy database must not stop the typing
+
     def draw(self):
         size = shutil.get_terminal_size()
         out = f"\x1b[?25l\r\x1b[{self.cy}A" if self.cy else "\x1b[?25l\r"
@@ -260,6 +284,7 @@ class Box(Editor):
             lines.append(("\x1b[32m> \x1b[0m" if i == 0 else "  ") + self.text[s:m]
                          + (f"\x1b[7m{self.text[m:n]}\x1b[0m" if m < n else "") + self.text[n:e])
         self.cy = r - self.top
+        if len(rs) < height and (hint := self.hints()[1]): lines.append(f"  \x1b[90m{clip(hint, self.width)}\x1b[0m")
         up = len(lines) - 1 - self.cy
         col = min(span(self.text[rs[r][0]:self.pos]), self.width) + 3
         sys.stdout.write(out + "\x1b[J" + "\n".join(lines) + (f"\x1b[{up}A" if up else "") + f"\x1b[{col}G\x1b[?25h")
@@ -313,7 +338,10 @@ class Box(Editor):
                     elif ev.vk == 67: self.take()
                 elif ctrl and ev.vk == 86: self.insert(text)
                 elif ctrl and ev.vk in (65, 89, 90): self.key(chr(ev.vk).lower())
-                elif ch == "\t": self.insert(ch)
+                elif ch == "\t":
+                    words, hint = ([], "") if self.burst or quick else self.hints()  # a pasted tab stays a tab
+                    if words: self.replace(0, len(self.text), complete(self.text, words))
+                    elif not hint: self.insert(ch)
             if not self.pending(): self.draw()
             last = time.monotonic()
 

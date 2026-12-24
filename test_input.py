@@ -78,6 +78,13 @@ def test_mouse():
     assert e.text.startswith("one 2 three"), e.text
 
 
+def test_complete():
+    for text, words, want in (("/sp", ["/spawn"], "/spawn "), ("/", ["/kill", "/open"], "/kill "), ("/kill h", ["hera", "hermes"], "/kill her"),
+                              ("/kill her", ["hera", "hermes"], "/kill hera "), ("/kill @O", ["odin"], "/kill odin "), ("/kill @he", ["hera", "hermes"], "/kill her"), ("/kill ", ["odin"], "/kill odin ")):
+        assert editbox.complete(text, words) == want, (text, editbox.complete(text, words))
+    assert editbox.clip("abcdef", 6) == "abcdef" and editbox.clip("abcdefg", 6) == "abc..."
+
+
 def test_images():
     folder = Path(tempfile.mkdtemp())
     (folder / "2.png").touch()
@@ -186,6 +193,15 @@ def main(part):
             y = screen().index("> drag this word")
             mouse(7, y, 1); mouse(9, y, 1, 1); mouse(11, y, 1, 1); mouse(11, y, 0); time.sleep(0.3)
             res["a drag selects"] = (sent("a"), "drag a word")
+            keys(h, "/res"); want = ["> /res", "  /restart NAME [NAME ...] - stop ag..."]
+            res["a command shows its usage"] = (shows(want), want)
+            keys(h, "<esc>")
+            keys(h, "/sp"); time.sleep(0.3); keys(h, "\t"); time.sleep(0.3); keys(h, "co"); time.sleep(0.3); keys(h, "\t"); time.sleep(0.3)
+            want = ["> /spawn codex"]
+            res["tab completes"] = ([r for r in screen() if r][-2:-1], want)
+            n = len(posts()); keys(h, "<esc>", "/spwan x"); time.sleep(0.3); keys(h, "<enter>")
+            res["a typo is not sent"] = ("Didyoumean/spawn?" in "".join(shows([">"]) and screen()).replace(" ", "") and len(posts()) == n, True)
+            res["a tab in a message"] = (sent("a", "\t", "b"), "a    b")
             res["esc"] = (sent("oops", "<esc>", "<c-up>"), "oops")
             res["ctrl+c"] = (sent("oops2", "<c-c>", "<c-up>"), "oops2")
         else:
@@ -232,7 +248,7 @@ if __name__ == "__main__":
         ps = [subprocess.Popen([sys.executable, __file__, part]) for part in ("short", "tall", "units")]
         sys.exit(any([p.wait() for p in ps]))
     if sys.argv[1] == "units":
-        test_rows(); test_editor(); test_mouse(); test_images(); test_clipboard()
+        test_rows(); test_editor(); test_mouse(); test_complete(); test_images(); test_clipboard()
         sys.exit(print("ok units"))
     res = main(sys.argv[1])
     bad = {n: v for n, v in res.items() if v[0] != v[1]}

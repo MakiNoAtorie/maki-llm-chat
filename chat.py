@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """llm-chatbox: a local message bus for CLI agents. See DESIGN.md."""
-import argparse, ctypes, json, os, re, shutil, signal, sqlite3, subprocess, sys, tempfile, textwrap, threading, time, uuid
+import argparse, ctypes, difflib, json, os, re, shutil, signal, sqlite3, subprocess, sys, tempfile, textwrap, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -856,8 +856,44 @@ def feed_text(m, color):
     return "\n".join(out) + "\n\n"
 
 
-SLASH = {"/spawn": "/spawn claude|codex|opencode [NAME] [--model M] [--effort E] [--role moderator] [--replace OLD] [--ask]",
-         "/kill": "/kill NAME [NAME ...]", "/restart": "/restart NAME [NAME ...]"}
+SPAWN_OPTIONS = ["--model", "--effort", "--role", "--replace", "--ask"]
+SLASH = {"/status": ("/status", "time left, unread messages, open claims"),
+         "/spawn": ("/spawn claude|codex|opencode [NAME] [--model M] [--effort E] [--role moderator] [--replace OLD] [--ask]", "add an agent"),
+         "/kill": ("/kill NAME [NAME ...]", "stop agents"),
+         "/restart": ("/restart NAME [NAME ...]", "stop agents and start them again, also killed ones"),
+         "/close": ("/close [--force]", "end the room; --force also with open claims"),
+         "/open": ("/open", "open a closed room again"),
+         "/improve": ("/improve", "the agents improve llm-chat itself"),
+         "/help": ("/help", "this list")}
+
+
+def suggest(c, rid, text):
+    """For the input box, with TEXT typed so far: (words that can stand in place of the last one, the line to show)."""
+    *before, last = text.split(" ")
+    before, low = [x for x in before if x], last.lower().lstrip("@")
+    fits = lambda words: [x for x in words if x.lower().startswith(low)]
+    if not before:
+        words = fits(SLASH)
+        return words, " - ".join(SLASH[words[0]]) if len(words) == 1 else "  ".join(words)
+    cmd, prev = before[0], before[-1]
+    if cmd not in SLASH: return [], ""
+    usage, db = SLASH[cmd][0], db_path()
+
+    def agents(killed=False):
+        rows = c.execute("select alias from participant where room=? and role in ('lead', 'moderator') order by rowid", (rid,))
+        used = {x.strip("@,").lower() for x in before[1:]} if cmd != "/spawn" else ()
+        return [p["alias"] for p in rows if p["alias"].lower() not in used and
+                ((db.parent / f"{rid}-{p['alias']}.json").exists() if killed else options(db, rid, p["alias"]) is not None)]
+    if cmd in ("/kill", "/restart"): words = fits(agents(cmd == "/restart"))
+    elif cmd == "/close": words = fits(["--force"] if len(before) == 1 else [])
+    elif cmd != "/spawn": words = []
+    elif len(before) == 1: words = fits(RUNTIMES)
+    elif prev in ("--effort", "--role", "--replace"):
+        words = fits({"--effort": EFFORTS, "--role": ["moderator", "lead"]}.get(prev) or agents())
+    elif prev == "--model" or not low: return [], usage
+    else: words = fits(x for x in SPAWN_OPTIONS if x not in before)
+    if not low and cmd != "/spawn": return [], "  ".join(words) or usage  # one Tab too many must not add an agent to /kill
+    return words, "  ".join(words) or usage
 
 
 def free_name(c, rid, runtime, role="lead"):
@@ -871,7 +907,7 @@ def slash(c, rid, alias, words):
     """/spawn, /kill and /restart from the human: the commands of the same name, for this room."""
     cmd, *args = words[0], *filter(None, (w.strip("@,") for w in words[1:]))
     if not args or cmd == "/spawn" and args[0] not in RUNTIMES or cmd != "/spawn" and any(x.startswith("-") for x in args):
-        return print(f"usage: {SLASH[cmd]}")
+        return print(f"usage: {SLASH[cmd][0]}")
     if cmd == "/spawn":
         if len(args) == 1 or args[1].startswith("-"):
             args.insert(1, free_name(c, rid, args[0], "moderator" if "moderator" in args or "--role=moderator" in args else "lead"))
@@ -886,23 +922,33 @@ def slash(c, rid, alias, words):
 
 def say(c, rid, alias, line):
     """One line from the human: a /command or a post. Returns False on /quit."""
-    line = line.strip()
+    typed, line = line, line.strip()
+    # one line that starts with /: with a space in front, or with more lines, it is a message
+    words = line.split() if typed.startswith("/") and "\n" not in line else [""]
+    cmd = " ".join(words)
     try:
-        if line == "/quit": return False
-        if line == "/status": print(status_text(c, rid))
-        elif line and line.split()[0] in SLASH: slash(c, rid, alias, line.split())
-        elif line == "/improve":
+        if cmd == "/quit": return False
+        if cmd == "/status": print(status_text(c, rid))
+        elif cmd == "/help": print("\n".join(f"{usage} - {what}" for usage, what in SLASH.values()))
+        elif words[0] in ("/spawn", "/kill", "/restart"): slash(c, rid, alias, words)
+        elif words[0] in SLASH and len(words) > 1 and cmd != "/close --force":
+            print(f"not sent. usage: {SLASH[words[0]][0]}. With a space in front it is sent as a message.")
+        elif re.fullmatch(r"/[A-Za-z][\w-]*", words[0]) and words[0] not in SLASH:
+            near = difflib.get_close_matches(words[0].lower(), SLASH, 1)  # a path like /etc/hosts has a second slash and is posted
+            print(f"not sent: there is no {words[0]}. " + (f"Did you mean {near[0]}?" if near else "/help lists the commands.")
+                  + " Ctrl+Up brings it back; with a space in front it is sent as a message.")
+        elif cmd == "/improve":
             with tx(c):
                 woken = improve(c, rid, alias)
             if woken: rouse(c, rid)  # after the commit: the agents must find the room open
-        elif line == "/open":
+        elif cmd == "/open":
             with tx(c):
                 reopen(c, rid, alias)
             rouse(c, rid)
         elif line:
             to = re.match(r"@([\w,-]+)\s+(.+)", line, re.S)
             with tx(c):
-                if line.split() in (["/close"], ["/close", "--force"]): close(c, rid, alias, None, "--force" in line)
+                if words[0] == "/close": close(c, rid, alias, None, "--force" in words)
                 elif to: post(c, rid, alias, to[2], to=to[1])
                 else: post(c, rid, alias, line)
             r = c.execute("select * from room where id=?", (rid,)).fetchone()
@@ -957,9 +1003,9 @@ def cmd_input(c, a):
             subprocess.run([sys.executable, str(HERE), "input"], env=dict(os.environ, CHAT_INPUT_CHILD="1"))
             time.sleep(1)
     img = db_path().parent / "img"
-    box = editbox.Box(db_path().parent / f"{get_room(c, a, any_open=True)['id']}-input.draft",
-                      lambda: save_image(img))
-    print("\x1b[90m" + wrap("'@name text' addresses someone. Alt+V pastes a copied image. /status /spawn /kill /restart /close /open /improve. "
+    room = get_room(c, a, any_open=True)["id"]
+    box = editbox.Box(db_path().parent / f"{room}-input.draft", lambda: save_image(img), lambda text: suggest(c, room, text))
+    print("\x1b[90m" + wrap("'@name text' addresses someone. Alt+V pastes a copied image. Type / for the commands, Tab completes. "
                             "Ctrl+Up/Down: earlier messages. Shift+Enter: new line") + "\x1b[0m")
     while True:
         line = box.read()
@@ -1022,7 +1068,7 @@ def cmd_ui(c, a):
                 sys.stdout.flush()
 
     threading.Thread(target=feed, daemon=True).start()
-    print(f"room {rid}: type to post as {alias}. '@name text' addresses someone. /status /spawn /kill /restart /close /open /improve /quit")
+    print(f"room {rid}: type to post as {alias}. '@name text' addresses someone. /help lists the commands, /quit leaves")
     while True:
         try:
             if not say(c, rid, alias, getline()): return
@@ -1546,7 +1592,7 @@ def parse(argv=None):
     add("export")
     p = add("ui"); p.add_argument("--feed", action="store_true", help="messages only; the input pane types")
     add("input", help="the window's input box: edit and post messages as the human")
-    add("send", help="post one line from stdin as the human: '@name text', /status, /spawn, /kill, /restart, /close, /open, /improve")
+    add("send", help="post one line from stdin as the human: '@name text', /status, /spawn, /kill, /restart, /close, /open, /improve, /help")
     add("guard")
     add("notice", help="Claude PostToolUse hook: shows new messages for a busy agent")
     add("substop", help="Claude SubagentStop hook: posts a subagent's final answer to the room")

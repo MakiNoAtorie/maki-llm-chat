@@ -1143,6 +1143,30 @@ def test_slash():
     assert "spawned freya (claude haiku)" in bodies and "stopped odin" in bodies and not any(b.startswith("/") for b in bodies), bodies
 
 
+def test_suggest():
+    import chat
+    run("init", "sg", "--id", "sg")
+    for x in ("odin", "hera", "hermes"): run("join", "--room", "sg", who=x)
+    d = agent_files("sg", "odin", "hera", "hermes")
+    chat.retire(d / "chat.db", "sg", "hermes")
+    c = chat.connect()
+    words = lambda text: chat.suggest(c, "sg", text)[0]
+    assert words("/") == list(chat.SLASH) and words("/s") == ["/status", "/spawn"] and words("/x") == []
+    assert words("/spawn ") == chat.RUNTIMES and words("/spawn co") == ["codex"] and "[--model M]" in chat.suggest(c, "sg", "/spawn codex ")[1]
+    assert words("/spawn codex --e") == ["--effort"] and words("/spawn codex --effort h") == ["high"] and words("/spawn codex odin --replace ") == ["odin", "hera"]
+    assert chat.suggest(c, "sg", "/kill ") == ([], "odin  hera") and words("/kill odin @H") == ["hera"] and words("/restart her") == ["hera", "hermes"]
+    assert words("/status ") == [] and words("/nope ") == [] and words("/close -") == ["--force"] and words("/close ") == []
+    say = lambda line: run("send", stdin=line, who="human", CHAT_ROOM="sg")[1]
+    say("hi"); n = len(history("sg"))
+    assert "Did you mean /spawn?" in say("/spwan claude") and "Did you mean /kill?" in say("/Kill odin") and "/help lists" in say("/qqq")
+    assert "not sent" in say("/improve the tests") and "not sent" in say("/close it") and "/restart NAME" in say("/help")
+    assert len(history("sg")) == n, history("sg")
+    for text in ("/etc/hosts is wrong", " /tmp is full", "/tmp is full\nclean it"): say(text)
+    for text in (" /status is wrong", " /kill odin is stuck", "/status shows\nwrong time", " /close it"): say(text)
+    assert len(history("sg")) == n + 7, history("sg")
+    assert chat.options(d / "chat.db", "sg", "odin"), "a message must not kill"
+
+
 def run_parts():
     # each part has its own temporary database, so they run at the same time; the slowest start first
     slow = ["main", "test_mine", "test_waits", "test_split_owner"]

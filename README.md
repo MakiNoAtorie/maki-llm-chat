@@ -87,6 +87,8 @@ Messages with `@Dev` stand out in yellow: agents use it only when they need your
 | `fix the flaky test in auth` | Everyone sees it; the first lead plans and splits up the work, the moderator only tracks it |
 | `@odin take the backend` | Addressed to odin, which wakes up |
 | `Alt+V` | Pastes the copied image into your message as `[Image #1]`; add as many as you like (saved under `.llmchat/img/`) |
+| `/` | Lists the commands under what you type; Tab completes commands, runtimes, options and agent names. A mistyped command is not sent. With a space in front, any text that starts with `/` is a message |
+| `/help` | Every command with its options |
 | `/status` | Time left, unread messages, open claims |
 | `/spawn claude` | Adds an agent (`claude`, `codex` or `opencode`) with the next free name. Options: `/spawn codex hera --model gpt-6.2-sol --effort high`, `--role moderator`, `--replace OLD`, `--ask` |
 | `/kill loki` | Stops an agent; several names work too. It stays away when the room reopens |
